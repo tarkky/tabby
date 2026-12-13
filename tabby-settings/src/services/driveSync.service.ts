@@ -1,0 +1,562 @@
+import * as fs from 'fs/promises'
+import * as fsSync from 'fs'
+import * as path from 'path'
+import * as os from 'os'
+import * as crypto from 'crypto'
+import { Injectable, NgZone } from '@angular/core'
+import { Subscription, lastValueFrom } from 'rxjs'
+import { ConfigService, PlatformService, TranslateService, VaultService, isStoredVaultV1 } from 'tabby-core'
+import {
+    applySyncBodyToLocal,
+    buildSyncBody,
+    contentHash,
+    parseSyncBody,
+    serializeSyncBody,
+    syncBodiesEqual,
+} from '../cloudDriveSync/syncState'
+
+export type DriveSyncStatus =
+    | 'disabled'
+    | 'watching'
+    | 'waiting_download'
+    | 'folder_missing'
+    | 'conflict'
+    | 'aligned'
+    | 'write_failed'
+
+interface DeviceState {
+    deviceId: string
+    deviceName: string
+    baseRevision: number|null
+    baseHash: string|null
+}
+
+interface SyncManifest {
+    schemaVersion: number
+    revision: number
+    contentHash: string
+    baseRevision: number|null
+    baseHash: string|null
+    updatedAt: string
+    deviceId: string
+    deviceName: string
+    vaultMode: 'secrets'
+    vaultVersion: number|null
+}
+
+@Injectable({ providedIn: 'root' })
+export class DriveSyncService {
+    status: DriveSyncStatus = 'disabled'
+    lastAlignedDisplay: string|null = null
+    private conflictPending = false
+    private watchDebounce: ReturnType<typeof setTimeout>|null = null
+    private pollTimer: ReturnType<typeof setInterval>|null = null
+    private retryTimer: ReturnType<typeof setTimeout>|null = null
+    private watcher: fsSync.FSWatcher|null = null
+    private pendingWriteTimer: ReturnType<typeof setTimeout>|null = null
+    private subs: Subscription[] = []
+    private initDone = false
+
+    constructor (
+        private config: ConfigService,
+        private platform: PlatformService,
+        private vault: VaultService,
+        private translate: TranslateService,
+        private zone: NgZone,
+    ) { }
+
+    init (): void {
+        if (this.initDone) {
+            return
+        }
+        this.initDone = true
+        this.subs.push(
+            this.config.afterLocalSave$.subscribe(() => this.scheduleWrite()),
+        )
+        void lastValueFrom(this.config.ready$).then(() => this.onConfigReady())
+    }
+
+    private async onConfigReady (): Promise<void> {
+        this.ensureDeviceNameDefault()
+        await this.loadDeviceState()
+        if (this.config.store.cloudDriveSync?.enabled) {
+            this.startMonitoring()
+        } else {
+            this.status = 'disabled'
+        }
+    }
+
+    private ensureDeviceNameDefault (): void {
+        if (!this.config.store.cloudDriveSync.deviceName) {
+            this.config.store.cloudDriveSync.deviceName = os.hostname()
+        }
+    }
+
+    getSyncDir (): string|null {
+        const folder = this.config.store.cloudDriveSync?.folderPath
+        if (!folder) {
+            return null
+        }
+        return path.join(folder, 'sync')
+    }
+
+    private getDeviceDir (): string {
+        const configPath = this.platform.getConfigPath()
+        if (!configPath) {
+            return path.join(os.homedir(), 'cloud-drive-sync')
+        }
+        return path.join(path.dirname(configPath), 'cloud-drive-sync')
+    }
+
+    private deviceFilePath (): string {
+        return path.join(this.getDeviceDir(), 'device.json')
+    }
+
+    private deviceState: DeviceState = {
+        deviceId: '',
+        deviceName: '',
+        baseRevision: null,
+        baseHash: null,
+    }
+
+    private async loadDeviceState (): Promise<void> {
+        const file = this.deviceFilePath()
+        await fs.mkdir(path.dirname(file), { recursive: true })
+        if (fsSync.existsSync(file)) {
+            this.deviceState = JSON.parse(await fs.readFile(file, 'utf8'))
+        }
+        if (!this.deviceState.deviceId) {
+            this.deviceState.deviceId = crypto.randomUUID()
+        }
+        this.deviceState.deviceName = this.config.store.cloudDriveSync.deviceName || os.hostname()
+        await this.persistDeviceState()
+    }
+
+    private async persistDeviceState (): Promise<void> {
+        await fs.writeFile(this.deviceFilePath(), JSON.stringify(this.deviceState, null, 2), 'utf8')
+    }
+
+    async setEnabled (enabled: boolean): Promise<void> {
+        this.config.store.cloudDriveSync.enabled = enabled
+        await this.config.save()
+        if (enabled) {
+            this.startMonitoring()
+        } else {
+            this.stopMonitoring()
+            this.status = 'disabled'
+        }
+    }
+
+    startMonitoring (): void {
+        this.stopMonitoring()
+        if (!this.config.store.cloudDriveSync.enabled) {
+            return
+        }
+        const syncDir = this.getSyncDir()
+        if (!syncDir) {
+            this.status = 'disabled'
+            return
+        }
+        this.status = 'watching'
+        try {
+            this.watcher = fsSync.watch(syncDir, { persistent: true }, () => {
+                this.zone.run(() => this.onFsEvent())
+            })
+        } catch {
+            // folder may not exist yet
+        }
+        this.pollTimer = setInterval(() => this.zone.run(() => this.runCycle()), 20000)
+        this.runCycle()
+    }
+
+    stopMonitoring (): void {
+        this.watcher?.close()
+        this.watcher = null
+        if (this.pollTimer) {
+            clearInterval(this.pollTimer)
+            this.pollTimer = null
+        }
+        if (this.watchDebounce) {
+            clearTimeout(this.watchDebounce)
+            this.watchDebounce = null
+        }
+        if (this.retryTimer) {
+            clearTimeout(this.retryTimer)
+            this.retryTimer = null
+        }
+    }
+
+    onWindowFocused (): void {
+        if (this.config.store.cloudDriveSync.enabled) {
+            this.runCycle()
+        }
+    }
+
+    checkNow (): Promise<void> {
+        return this.runCycle()
+    }
+
+    private onFsEvent (): void {
+        if (this.watchDebounce) {
+            clearTimeout(this.watchDebounce)
+        }
+        this.watchDebounce = setTimeout(() => this.zone.run(() => this.runCycle()), 800)
+    }
+
+    private scheduleWrite (): void {
+        if (!this.config.store.cloudDriveSync.enabled || this.conflictPending) {
+            return
+        }
+        if (this.pendingWriteTimer) {
+            clearTimeout(this.pendingWriteTimer)
+        }
+        this.pendingWriteTimer = setTimeout(() => this.zone.run(() => this.runCycle(true)), 1000)
+    }
+
+    private localBody (): Record<string, any> {
+        return buildSyncBody(this.config.store)
+    }
+
+    private localHash (): string {
+        return contentHash(serializeSyncBody(this.localBody()))
+    }
+
+    private hasLocalChanges (): boolean {
+        if (this.deviceState.baseHash === null) {
+            return true
+        }
+        return this.localHash() !== this.deviceState.baseHash
+    }
+
+    private async runCycle (fromLocalSave = false): Promise<void> {
+        if (!this.config.store.cloudDriveSync.enabled) {
+            this.status = 'disabled'
+            return
+        }
+        const folder = this.config.store.cloudDriveSync.folderPath
+        if (!folder || !fsSync.existsSync(folder)) {
+            this.status = 'folder_missing'
+            return
+        }
+        const syncDir = this.getSyncDir()!
+        await fs.mkdir(syncDir, { recursive: true })
+        try {
+            if (this.watcher === null) {
+                this.watcher = fsSync.watch(syncDir, { persistent: true }, () => this.zone.run(() => this.onFsEvent()))
+            }
+        } catch { /* ignore */ }
+
+        const manifestPath = path.join(syncDir, 'manifest.json')
+        const statePath = path.join(syncDir, 'state.v1.yaml')
+
+        if (!fsSync.existsSync(manifestPath)) {
+            if (this.deviceState.baseRevision === null) {
+                await this.writeSyncPackage(1, null)
+                this.status = 'aligned'
+                return
+            }
+            this.status = 'waiting_download'
+            this.scheduleRetry()
+            return
+        }
+
+        const cloudCopy = await this.findCloudConflictCopy(syncDir)
+        if (cloudCopy) {
+            await this.enterConflict(null, await fs.readFile(statePath, 'utf8').catch(() => ''), cloudCopy, true)
+            return
+        }
+
+        const manifest: SyncManifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+        let stateYaml = ''
+        if (fsSync.existsSync(statePath)) {
+            stateYaml = await fs.readFile(statePath, 'utf8')
+        }
+        const actualHash = contentHash(stateYaml)
+        if (actualHash !== manifest.contentHash) {
+            this.status = 'waiting_download'
+            this.scheduleRetry()
+            return
+        }
+
+        const remoteBody = parseSyncBody(stateYaml)
+        const sameBase = this.deviceState.baseRevision === manifest.revision
+            && this.deviceState.baseHash === manifest.contentHash
+
+        if (sameBase) {
+            if (fromLocalSave && this.hasLocalChanges() && !this.conflictPending) {
+                await this.writeSyncPackage(manifest.revision + 1, manifest)
+            } else {
+                this.status = 'aligned'
+            }
+            return
+        }
+
+        const firstAlign = this.deviceState.baseRevision === null
+        const remoteDiffersFromLocal = !syncBodiesEqual(remoteBody, this.localBody())
+
+        if (!this.hasLocalChanges() && !firstAlign) {
+            await this.applyRemote(remoteBody, manifest)
+            return
+        }
+
+        if (firstAlign && !remoteDiffersFromLocal) {
+            this.deviceState.baseRevision = manifest.revision
+            this.deviceState.baseHash = manifest.contentHash
+            await this.persistDeviceState()
+            this.status = 'aligned'
+            return
+        }
+
+        if (firstAlign || this.hasLocalChanges()) {
+            await this.enterConflict(manifest, stateYaml, null, false)
+        }
+    }
+
+    private scheduleRetry (): void {
+        const delays = [1000, 2000, 5000]
+        let i = 0
+        const tick = () => {
+            if (i < delays.length) {
+                this.retryTimer = setTimeout(() => {
+                    i++
+                    this.runCycle().then(() => {
+                        if (this.status === 'waiting_download') {
+                            tick()
+                        }
+                    })
+                }, delays[i])
+            }
+        }
+        tick()
+    }
+
+    private async findCloudConflictCopy (syncDir: string): Promise<string|null> {
+        const entries = await fs.readdir(syncDir)
+        for (const name of entries) {
+            const lower = name.toLowerCase()
+            if ((lower.includes('conflict') || name.includes('冲突')) && name.endsWith('.yaml')) {
+                return await fs.readFile(path.join(syncDir, name), 'utf8')
+            }
+        }
+        return null
+    }
+
+    private async enterConflict (manifest: SyncManifest|null, remoteYaml: string, cloudCopyYaml: string|null, fromCloud: boolean): Promise<void> {
+        this.conflictPending = true
+        this.status = 'conflict'
+        const syncDir = this.getSyncDir()!
+        const conflictsDir = path.join(syncDir, 'conflicts')
+        await fs.mkdir(conflictsDir, { recursive: true })
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19).replace('T', '_')
+        const localYaml = serializeSyncBody(this.localBody())
+        const remoteContent = cloudCopyYaml ?? remoteYaml
+        await fs.writeFile(path.join(conflictsDir, `${stamp}_local.yaml`), localYaml, 'utf8')
+        await fs.writeFile(path.join(conflictsDir, `${stamp}_remote.yaml`), remoteContent, 'utf8')
+        const note = [
+            `Local device: ${this.deviceState.deviceName}`,
+            `Base revision: ${this.deviceState.baseRevision ?? 'none'}`,
+            `Folder revision: ${manifest?.revision ?? 'unknown'}`,
+            `Remote device: ${manifest?.deviceName ?? 'cloud copy'}`,
+            fromCloud ? 'Source: cloud conflict copy' : '',
+        ].filter(Boolean).join('\n')
+        await fs.writeFile(path.join(conflictsDir, `${stamp}_note.txt`), note, 'utf8')
+
+        if (cloudCopyYaml) {
+            await this.showConflictDialog(true, manifest)
+        } else {
+            await this.showConflictDialog(false, manifest)
+        }
+    }
+
+    private async showConflictDialog (cloudCopy: boolean, manifest: SyncManifest|null): Promise<void> {
+        const deviceName = this.deviceState.deviceName
+        let message: string
+        if (cloudCopy) {
+            message = this.translate.instant(
+                'A cloud conflict copy was found. Tabby will not rename it to the official file.\n' +
+                'Both copies were saved under conflicts. Choose which side to keep.',
+            )
+        } else if (this.deviceState.baseRevision === null) {
+            message = this.translate.instant(
+                'This computer has not been aligned with this folder yet.\n\n' +
+                'This computer ({device}): not yet aligned\n' +
+                'Folder version: {rev} from "{remote}"',
+                { device: deviceName, rev: manifest?.revision ?? '?', remote: manifest?.deviceName ?? '?' },
+            )
+        } else {
+            message = this.translate.instant(
+                'Both computers changed the config. Tabby did not overwrite either side.\n' +
+                'Copies are in the sync folder under conflicts.\n\n' +
+                'This computer ({device}): based on version {base}\n' +
+                'Folder version: {rev} from "{remote}"',
+                {
+                    device: deviceName,
+                    base: this.deviceState.baseRevision,
+                    rev: manifest?.revision ?? '?',
+                    remote: manifest?.deviceName ?? '?',
+                },
+            )
+        }
+
+        const result = await this.platform.showMessageBox({
+            type: 'warning',
+            message,
+            buttons: [
+                this.translate.instant('Use this computer\'s version'),
+                this.translate.instant('Use the other computer\'s version'),
+                this.translate.instant('Decide later'),
+            ],
+            defaultId: 2,
+            cancelId: 2,
+        })
+
+        if (result.response === 2) {
+            return
+        }
+        if (result.response === 0) {
+            await this.resolveUseLocal(manifest)
+        } else {
+            await this.resolveUseRemote(manifest)
+        }
+    }
+
+    private async resolveUseLocal (manifest: SyncManifest|null): Promise<void> {
+        const syncDir = this.getSyncDir()!
+        const nextRev = (manifest?.revision ?? 0) + 1
+        await this.writeSyncPackage(nextRev, manifest)
+        this.conflictPending = false
+        this.status = 'aligned'
+    }
+
+    private async resolveUseRemote (manifest: SyncManifest|null): Promise<void> {
+        const statePath = path.join(this.getSyncDir()!, 'state.v1.yaml')
+        const stateYaml = await fs.readFile(statePath, 'utf8')
+        const remoteBody = parseSyncBody(stateYaml)
+        await this.applyRemote(remoteBody, manifest ?? {
+            revision: 0,
+            contentHash: contentHash(stateYaml),
+        } as SyncManifest)
+        this.conflictPending = false
+    }
+
+    private async applyRemote (remoteBody: Record<string, any>, manifest: Partial<SyncManifest>): Promise<void> {
+        await this.config.applySyncPayload(remoteBody, applySyncBodyToLocal)
+        this.deviceState.baseRevision = manifest.revision ?? null
+        this.deviceState.baseHash = manifest.contentHash ?? contentHash(serializeSyncBody(remoteBody))
+        await this.persistDeviceState()
+        this.lastAlignedDisplay = new Date().toLocaleString()
+        this.status = 'aligned'
+    }
+
+    private async writeSyncPackage (revision: number, previousManifest: SyncManifest|null): Promise<void> {
+        const syncDir = this.getSyncDir()!
+        const body = this.localBody()
+        const yamlText = serializeSyncBody(body)
+        const hash = contentHash(yamlText)
+        const stateTmp = path.join(syncDir, 'state.v1.yaml.tmp')
+        const statePath = path.join(syncDir, 'state.v1.yaml')
+        const manifestPath = path.join(syncDir, 'manifest.json')
+
+        try {
+            if (fsSync.existsSync(statePath)) {
+                await fs.copyFile(statePath, path.join(syncDir, 'state.v1.yaml.bak'))
+            }
+            if (fsSync.existsSync(manifestPath)) {
+                await fs.copyFile(manifestPath, path.join(syncDir, 'manifest.json.bak'))
+            }
+            await fs.writeFile(stateTmp, yamlText, 'utf8')
+            await fs.rename(stateTmp, statePath)
+
+            const manifest: SyncManifest = {
+                schemaVersion: 1,
+                revision,
+                contentHash: hash,
+                baseRevision: previousManifest?.revision ?? this.deviceState.baseRevision,
+                baseHash: previousManifest?.contentHash ?? this.deviceState.baseHash,
+                updatedAt: new Date().toISOString(),
+                deviceId: this.deviceState.deviceId,
+                deviceName: this.config.store.cloudDriveSync.deviceName || this.deviceState.deviceName,
+                vaultMode: 'secrets',
+                vaultVersion: this.vault.store?.version ?? null,
+            }
+            const manifestTmp = path.join(syncDir, 'manifest.json.tmp')
+            await fs.writeFile(manifestTmp, JSON.stringify(manifest, null, 2), 'utf8')
+            await fs.rename(manifestTmp, manifestPath)
+
+            this.deviceState.baseRevision = revision
+            this.deviceState.baseHash = hash
+            await this.persistDeviceState()
+            this.lastAlignedDisplay = new Date().toLocaleString()
+            this.status = 'aligned'
+        } catch {
+            this.status = 'write_failed'
+        }
+    }
+
+    async exportToFile (): Promise<void> {
+        const body = this.localBody()
+        const yamlText = serializeSyncBody(body)
+        const filePath = await this.platform.saveYamlFile('tabby-export.yaml', yamlText.length)
+        if (!filePath) {
+            return
+        }
+        await fs.writeFile(filePath, yamlText, 'utf8')
+    }
+
+    async importFromFile (): Promise<void> {
+        const filePath = await this.platform.pickYamlFile()
+        if (!filePath) {
+            return
+        }
+        const yamlText = await fs.readFile(filePath, 'utf8')
+        const imported = parseSyncBody(yamlText)
+        if (!syncBodiesEqual(imported, this.localBody())) {
+            this.conflictPending = true
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19).replace('T', '_')
+            const syncDir = this.getSyncDir()
+            if (syncDir) {
+                const conflictsDir = path.join(syncDir, 'conflicts')
+                await fs.mkdir(conflictsDir, { recursive: true })
+                await fs.writeFile(path.join(conflictsDir, `${stamp}_local.yaml`), serializeSyncBody(this.localBody()), 'utf8')
+                await fs.writeFile(path.join(conflictsDir, `${stamp}_remote.yaml`), yamlText, 'utf8')
+            }
+            const result = await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant(
+                    'The import file differs from this computer. Choose which version to keep.',
+                ),
+                buttons: [
+                    this.translate.instant('Use this computer\'s version'),
+                    this.translate.instant('Use the other computer\'s version'),
+                    this.translate.instant('Decide later'),
+                ],
+                defaultId: 2,
+                cancelId: 2,
+            })
+            this.conflictPending = false
+            if (result.response === 2) {
+                return
+            }
+            if (result.response === 0) {
+                return
+            }
+        }
+        await this.config.applySyncPayload(imported, applySyncBodyToLocal)
+        if (this.config.store.cloudDriveSync.enabled) {
+            await this.runCycle(true)
+        }
+    }
+
+    vaultIsConfigured (): boolean {
+        return this.vault.isEnabled()
+    }
+
+    vaultNeedsUnlockFromRemote (): boolean {
+        return this.vault.isEnabled() && !this.vault.isOpen()
+    }
+
+    isVaultVersion1 (): boolean {
+        const v = this.vault.store
+        return !!v && isStoredVaultV1(v)
+    }
+}

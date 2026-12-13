@@ -18,6 +18,7 @@
   "author": "Tabby Developers",
   "license": "MIT",
   "devDependencies": {
+    "keytar": "^7",
     "marked": "^18",
     "ngx-infinite-scroll": "^16"
   },

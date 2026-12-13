@@ -147,7 +147,15 @@ export class WebPlatformService extends PlatformService {
         window.addEventListener('error', handler)
     }
 
-    async pickDirectory (): Promise<string> {
+    async pickDirectory (): Promise<string|null> {
+        throw new Error('Unsupported')
+    }
+
+    async pickYamlFile (): Promise<string|null> {
+        throw new Error('Unsupported')
+    }
+
+    async saveYamlFile (_defaultName: string, _size: number): Promise<string|null> {
         throw new Error('Unsupported')
     }
 }

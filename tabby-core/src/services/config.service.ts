@@ -174,6 +174,12 @@ export class ConfigService {
 
     get changed$ (): Observable<void> { return this.changed }
 
+    /** Fires after a successful write to disk from a local save (not while applying sync/import). */
+    get afterLocalSave$ (): Observable<void> { return this.afterLocalSave }
+
+    private afterLocalSave = new Subject<void>()
+    private skipDriveSyncWrite = false
+
     /** @hidden */
     private constructor (
         private hostApp: HostAppService,
@@ -247,7 +253,24 @@ export class ConfigService {
         let cleanStore = JSON.parse(JSON.stringify(this._store))
         cleanStore = await this.maybeEncryptConfig(cleanStore)
         await this.platform.saveConfig(yaml.dump(cleanStore))
+        if (!this.skipDriveSyncWrite) {
+            this.afterLocalSave.next()
+        }
         this.emitChange()
+    }
+
+    /**
+     * Replace the in-memory store from a sync/import payload, preserving F9 local-only fields.
+     */
+    async applySyncPayload (syncBody: Record<string, any>, mergeFn: (local: Record<string, any>, remote: Record<string, any>) => Record<string, any>): Promise<void> {
+        this.skipDriveSyncWrite = true
+        try {
+            this._store = mergeFn(this._store, syncBody)
+            await this.save()
+            await this.load()
+        } finally {
+            this.skipDriveSyncWrite = false
+        }
     }
 
     /**

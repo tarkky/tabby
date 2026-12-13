@@ -365,6 +365,35 @@ export class ElectronPlatformService extends PlatformService {
         return result.filePaths[0]
     }
 
+    async pickYamlFile (): Promise<string | null> {
+        const result = await this.electron.dialog.showOpenDialog(
+            this.hostWindow.getWindow(),
+            {
+                buttonLabel: this.translate.instant('Open'),
+                properties: ['openFile'],
+                filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
+            },
+        )
+        if (result.canceled || !result.filePaths.length) {
+            return null
+        }
+        return result.filePaths[0]
+    }
+
+    async saveYamlFile (defaultName: string, _size: number): Promise<string | null> {
+        const result = await this.electron.dialog.showSaveDialog(
+            this.hostWindow.getWindow(),
+            {
+                defaultPath: defaultName,
+                filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
+            },
+        )
+        if (!result.filePath) {
+            return null
+        }
+        return result.filePath
+    }
+
     getTheme (): PlatformTheme {
         if (this.electron.nativeTheme.shouldUseDarkColors) {
             return 'dark'

@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms'
 import { NgbModule } from '@ng-bootstrap/ng-bootstrap'
 import { InfiniteScrollModule } from 'ngx-infinite-scroll'
 
-import TabbyCorePlugin, { HotkeyProvider, ConfigProvider, HotkeysService, AppService, CommandProvider } from 'tabby-core'
+import TabbyCorePlugin, { HotkeyProvider, ConfigProvider, HotkeysService, AppService, CommandProvider, HostWindowService, VaultService } from 'tabby-core'
 
 import { EditProfileModalComponent } from './components/editProfileModal.component'
 import { EditProfileGroupModalComponent } from './components/editProfileGroupModal.component'
@@ -19,15 +19,18 @@ import { SetVaultPassphraseModalComponent } from './components/setVaultPassphras
 import { ProfilesSettingsTabComponent } from './components/profilesSettingsTab.component'
 import { ReleaseNotesComponent } from './components/releaseNotesTab.component'
 import { ConfigSyncSettingsTabComponent } from './components/configSyncSettingsTab.component'
+import { CloudDriveSyncSettingsTabComponent } from './components/cloudDriveSyncSettingsTab.component'
 import { ShowSecretModalComponent } from './components/showSecretModal.component'
 
 import { ConfigSyncService } from './services/configSync.service'
+import { DriveSyncService } from './services/driveSync.service'
+import { OriginUpgradeService } from './services/originUpgrade.service'
 
 import { SettingsTabProvider } from './api'
 import { SettingsCommandProvider } from './commands'
 import { SettingsHotkeyProvider } from './hotkeys'
 import { SettingsConfigProvider } from './config'
-import { HotkeySettingsTabProvider, WindowSettingsTabProvider, VaultSettingsTabProvider, ProfilesSettingsTabProvider, ConfigSyncSettingsTabProvider } from './settings'
+import { HotkeySettingsTabProvider, WindowSettingsTabProvider, VaultSettingsTabProvider, ProfilesSettingsTabProvider, ConfigSyncSettingsTabProvider, CloudDriveSyncSettingsTabProvider } from './settings'
 
 /** @hidden */
 @NgModule({
@@ -47,6 +50,7 @@ import { HotkeySettingsTabProvider, WindowSettingsTabProvider, VaultSettingsTabP
         { provide: SettingsTabProvider, useClass: VaultSettingsTabProvider, multi: true },
         { provide: SettingsTabProvider, useClass: ProfilesSettingsTabProvider, multi: true },
         { provide: SettingsTabProvider, useClass: ConfigSyncSettingsTabProvider, multi: true },
+        { provide: SettingsTabProvider, useClass: CloudDriveSyncSettingsTabProvider, multi: true },
     ],
     declarations: [
         EditProfileModalComponent,
@@ -61,6 +65,7 @@ import { HotkeySettingsTabProvider, WindowSettingsTabProvider, VaultSettingsTabP
         VaultSettingsTabComponent,
         WindowSettingsTabComponent,
         ConfigSyncSettingsTabComponent,
+        CloudDriveSyncSettingsTabComponent,
         ReleaseNotesComponent,
         ShowSecretModalComponent,
     ],
@@ -68,9 +73,17 @@ import { HotkeySettingsTabProvider, WindowSettingsTabProvider, VaultSettingsTabP
 export default class SettingsModule {
     constructor (
         public configSync: ConfigSyncService,
+        driveSync: DriveSyncService,
+        originUpgrade: OriginUpgradeService,
         app: AppService,
         hotkeys: HotkeysService,
+        hostWindow: HostWindowService,
+        vault: VaultService,
     ) {
+        driveSync.init()
+        void originUpgrade.maybePromptOnStartup()
+        hostWindow.windowFocused$.subscribe(() => driveSync.onWindowFocused())
+        vault.vaultUpgraded$.subscribe(() => void originUpgrade.maybeNotifyVaultUpgrade({}))
         hotkeys.hotkey$.subscribe(async hotkey => {
             if (hotkey.startsWith('settings-tab.')) {
                 const id = hotkey.substring(hotkey.indexOf('.') + 1)
