@@ -382,6 +382,175 @@ msgstr "設定檔"
 msgid "Config sync"
 msgstr "同步設定檔"
 
+msgid "Cloud folder sync"
+msgstr "雲端資料夾同步"
+
+msgid "Cloud folder sync relies on the OneDrive, Dropbox, or iCloud desktop app on this computer. Tabby does not log into those services and does not need its own server."
+msgstr "雲端資料夾同步依賴本機已安裝的 OneDrive、Dropbox 或 iCloud 桌面應用程式。Tabby 不會登入這些服務，也不需要自己的伺服器。"
+
+msgid "Sync folder"
+msgstr "同步資料夾"
+
+msgid "Pick a dedicated folder that your cloud drive already syncs, for example OneDrive\\Apps\\Tabby-nc."
+msgstr "請選擇雲端硬碟中已在同步的專用資料夾，例如 OneDrive\\Apps\\Tabby-nc。"
+
+msgid "No folder selected yet"
+msgstr "尚未選擇資料夾"
+
+msgid "Select folder…"
+msgstr "選擇資料夾…"
+
+msgid "Open in {app}"
+msgstr "在{app}中開啟"
+
+msgid "File Explorer"
+msgstr "檔案總管"
+
+msgid "Finder"
+msgstr "Finder"
+
+msgid "file manager"
+msgstr "檔案管理員"
+
+msgid "This computer's display name"
+msgstr "此電腦的顯示名稱"
+
+msgid "Shown in conflict prompts. Not a password."
+msgstr "用於衝突提示中顯示。不是密碼。"
+
+msgid "Enable cloud folder sync"
+msgstr "啟用雲端資料夾同步"
+
+msgid "Write the sync pack when you save, and watch for updates from other computers."
+msgstr "儲存時寫入同步包，並監視其他電腦的更新。"
+
+msgid "When off, this computer stops reading and writing the sync folder. Existing files stay."
+msgstr "關閉後，本機不再讀寫同步資料夾。既有檔案會保留。"
+
+msgid "Passwords will not follow to another computer yet"
+msgstr "密碼尚不會同步到其他電腦"
+
+msgid "SSH passwords and private keys saved only in {keychain} cannot be synced or exported. Set a vault master password first. It is never written to the sync folder or export file."
+msgstr "僅保存在{keychain}中的 SSH 密碼和私鑰無法同步或匯出。請先設定保險庫主密碼。主密碼絕不會寫入同步資料夾或匯出檔。"
+
+msgid "Set master password"
+msgstr "設定主密碼"
+
+msgid "Not now"
+msgstr "暫時不用"
+
+msgid "Status"
+msgstr "狀態"
+
+msgid "Last aligned"
+msgstr "上次對齊"
+
+msgid "Times are for display only; they are not used to decide which side wins."
+msgstr "時間僅供顯示，不用於判斷哪一側優先。"
+
+msgid "Check now"
+msgstr "立即檢查"
+
+msgid "Take a copy with you"
+msgstr "隨身帶走一份副本"
+
+msgid "Export and import each use one file with connections and vault ciphertext together."
+msgstr "匯出與匯入各使用一個檔案，其中同時包含連線與保險庫密文。"
+
+msgid "Export config and passwords…"
+msgstr "匯出設定和密碼…"
+
+msgid "Import config and passwords…"
+msgstr "匯入設定和密碼…"
+
+msgid "Vault is locked. Unlock on the Vault tab to view passwords. Ciphertext can still sync and export."
+msgstr "保險庫已鎖定。請在「保險庫」分頁解鎖以檢視密碼。密文仍可同步和匯出。"
+
+msgid "Vault uses the legacy format. Unlock once with your master password and it will be rewritten to the new format."
+msgstr "保險庫仍為舊格式。用主密碼解鎖一次後，將自動改寫為新格式。"
+
+msgid "Some passwords are still only in {keychain}. They are not in the sync folder or export file."
+msgstr "部分密碼仍僅在{keychain}中，不會出現在同步資料夾或匯出檔裡。"
+
+msgid "Move {keychain} passwords into the vault"
+msgstr "將{keychain}中的密碼移入保險庫"
+
+msgid "Synced"
+msgstr "會同步"
+
+msgid "Connection settings and vault ciphertext share one file. Terminal fonts and colors sync too. Serial port names and on-disk private key paths may not match on another computer."
+msgstr "連線設定與保險庫密文共用一個檔案。終端機字型與配色也會同步。序列埠名稱與磁碟上的私鑰路徑在另一台電腦上可能不一致。"
+
+msgid "Stays on this computer"
+msgstr "僅留在本機"
+
+msgid "Window appearance, hotkeys, window position, UI language, local terminal program paths, passwords still only in {keychain}, master password, and this page's folder path."
+msgstr "視窗外觀、快捷鍵、視窗位置、介面語言、本機終端機程式路徑、仍僅在{keychain}中的密碼、主密碼，以及本頁的資料夾路徑。"
+
+msgid "Vault and connections in one file"
+msgstr "保險庫與連線在同一檔案中"
+
+msgid "There is no separate vault file. Ciphertext lives in the sync pack and in exports under vault:. Other computers need the same master password. New ciphertext uses Argon2id and AES-256-GCM (version 2)."
+msgstr "沒有單獨的保險庫檔案。密文位於同步包和匯出檔的 vault: 欄位中。其他電腦需要相同的主密碼。新密文使用 Argon2id 與 AES-256-GCM（版本 2）。"
+
+msgid "Not enabled"
+msgstr "未啟用"
+
+msgid "Watching sync folder"
+msgstr "正在監視同步資料夾"
+
+msgid "Waiting for cloud download"
+msgstr "等待雲端下載"
+
+msgid "Sync folder not found"
+msgstr "找不到同步資料夾"
+
+msgid "Conflict — choose a side"
+msgstr "發生衝突 — 請選擇一側"
+
+msgid "Aligned with sync folder"
+msgstr "已與同步資料夾對齊"
+
+msgid "Write failed"
+msgstr "寫入失敗"
+
+msgid "Select a folder that is already synced by your cloud drive"
+msgstr "請選擇已由雲端硬碟同步的資料夾"
+
+msgid "Use this folder"
+msgstr "使用此資料夾"
+
+msgid "Choose a dedicated subfolder, not the whole drive."
+msgstr "請選擇專用子資料夾，不要選擇整個雲端硬碟根目錄。"
+
+msgid "This folder is Tabby's config directory. Choose another cloud folder."
+msgstr "這是 Tabby 的設定目錄。請另選一個雲端資料夾。"
+
+msgid "A dedicated subfolder (for example OneDrive\\Apps\\Tabby-nc) is safer. Only a sync subfolder will be used."
+msgstr "建議使用專用子資料夾（例如 OneDrive\\Apps\\Tabby-nc）。實際只會使用其中的 sync 子資料夾。"
+
+msgid "Incorrect master password"
+msgstr "主密碼不正確"
+
+msgid "Move SSH passwords from {keychain} into the vault?"
+msgstr "要將{keychain}中的 SSH 密碼移入保險庫嗎？"
+
+msgid "SSH passwords and private keys still in {keychain} cannot be synced or exported.\nAfter moving them into the vault they travel in the same file as your connections.\nYour master password is never written to disk."
+msgstr "仍留在{keychain}中的 SSH 密碼和私鑰無法同步或匯出。\n移入保險庫後，它們會與連線一起保存在同一檔案中。\n主密碼絕不會寫入磁碟。"
+
+msgid "Move into vault"
+msgstr "移入保險庫"
+
+msgid "Keychain"
+msgstr "鑰匙圈"
+
+msgid "system keyring"
+msgstr "系統金鑰環"
+
+msgid "Windows Credential Manager"
+msgstr "Windows 認證管理員"
+
+
 #: tabby-settings/src/components/configSyncSettingsTab.component.ts:90
 msgid "Config uploaded"
 msgstr "設定檔已上傳"

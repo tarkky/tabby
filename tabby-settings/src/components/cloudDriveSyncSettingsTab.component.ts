@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, HostBinding } from '@angular/core'
+import * as fs from 'fs/promises'
 import * as path from 'path'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import {
@@ -63,6 +64,11 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
         return this.translate.instant('File Explorer')
     }
 
+    /** Full button caption so the label is one translation unit (avoids "Open in Ex…" truncation). */
+    get openFolderButtonLabel (): string {
+        return this.translate.instant('Open in {app}', { app: this.fileManagerLabel })
+    }
+
     statusLabel (status: DriveSyncStatus): string {
         const map: Record<DriveSyncStatus, string> = {
             disabled: this.translate.instant('Not enabled'),
@@ -110,11 +116,23 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
     }
 
     async openInFileManager (): Promise<void> {
-        const syncDir = this.driveSync.getSyncDir()
-        const target = syncDir ?? this.config.store.cloudDriveSync.folderPath
-        if (target) {
-            this.platform.showItemInFolder(target)
+        const folder = this.config.store.cloudDriveSync.folderPath
+        if (!folder) {
+            return
         }
+        // Prefer the sync/ subfolder once it exists; create it so Explorer has a real path.
+        // showItemInFolder does nothing for missing paths — openPath opens a folder in Explorer/Finder.
+        let target = folder
+        const syncDir = this.driveSync.getSyncDir()
+        if (syncDir) {
+            try {
+                await fs.mkdir(syncDir, { recursive: true })
+                target = syncDir
+            } catch {
+                // Fall back to the selected cloud folder.
+            }
+        }
+        this.platform.openPath(target)
     }
 
     async toggleEnabled (enabled: boolean): Promise<void> {
@@ -164,9 +182,8 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
             return true
         }
         const result = await this.platform.showMessageBox({
-            type: 'question',
-            title: this.translate.instant('Move SSH passwords from {keychain} into the vault?', { keychain: this.keychainLabel }),
-            message: this.translate.instant(
+            type: 'warning',
+            message: this.translate.instant('Move SSH passwords from {keychain} into the vault?', { keychain: this.keychainLabel }) + '\n' + this.translate.instant(
                 'SSH passwords and private keys still in {keychain} cannot be synced or exported.\n' +
                 'After moving them into the vault they travel in the same file as your connections.\n' +
                 'Your master password is never written to disk.',

@@ -8,12 +8,14 @@ h3.mb-3(translate) Cloud folder sync
         .title(translate) Sync folder
         .description(translate) Pick a dedicated folder that your cloud drive already syncs, for example OneDrive\Apps\Tabby-nc.
     .text-muted.mb-2(*ngIf='!config.store.cloudDriveSync.folderPath', translate) No folder selected yet
-    .text-muted.mb-2(*ngIf='config.store.cloudDriveSync.folderPath') {{ config.store.cloudDriveSync.folderPath }}
+    .text-muted.mb-2.text-break(*ngIf='config.store.cloudDriveSync.folderPath') {{ config.store.cloudDriveSync.folderPath }}
     .alert.alert-warning(*ngIf='folderWarning') {{ folderWarning }}
-    button.btn.btn-secondary.me-2((click)='pickFolder()', translate) Select folder…
-    button.btn.btn-secondary(*ngIf='config.store.cloudDriveSync.folderPath', (click)='openInFileManager()')
-        span(translate) Open in
-        |  {{ fileManagerLabel }}
+    .d-flex.flex-wrap.gap-2
+        button.btn.btn-secondary((click)='pickFolder()', translate) Select folder…
+        button.btn.btn-secondary.text-nowrap(
+            *ngIf='config.store.cloudDriveSync.folderPath',
+            (click)='openInFileManager()'
+        ) {{ openFolderButtonLabel }}
 
 .form-line
     .header
@@ -30,25 +32,31 @@ h3.mb-3(translate) Cloud folder sync
 
 .alert.alert-warning(*ngIf='!vault.isEnabled()')
     .fw-bold(translate) Passwords will not follow to another computer yet
-    p(translate) SSH passwords and private keys saved only in {{ keychainLabel }} cannot be synced or exported. Set a vault master password first. It is never written to the sync folder or export file.
-    button.btn.btn-primary.me-2((click)='setupVault()', translate) Set master password
-    button.btn.btn-secondary((click)='config.store.cloudDriveSync.enabled = false', translate) Not now
+    p(
+        translate='SSH passwords and private keys saved only in {keychain} cannot be synced or exported. Set a vault master password first. It is never written to the sync folder or export file.',
+        [translateParams]='{keychain: keychainLabel}'
+    )
+    .d-flex.flex-wrap.gap-2
+        button.btn.btn-primary((click)='setupVault()', translate) Set master password
+        button.btn.btn-secondary((click)='config.store.cloudDriveSync.enabled = false', translate) Not now
 
 .form-line
     .header
         .title(translate) Status
+        .description(*ngIf='driveSync.lastAlignedDisplay')
+            span(translate) Last aligned
+            |  {{ driveSync.lastAlignedDisplay }}
     div {{ statusLabel(driveSync.status) }}
-    .text-muted.small(*ngIf='driveSync.lastAlignedDisplay')
-        span(translate) Last aligned
-        |  {{ driveSync.lastAlignedDisplay }}
-    .text-muted.small(translate) Times are for display only; they are not used to decide which side wins.
+    .text-muted.small.mt-1(translate) Times are for display only; they are not used to decide which side wins.
+    button.btn.btn-secondary.mt-2((click)='checkNow()', [disabled]='!config.store.cloudDriveSync.enabled', translate) Check now
 
-button.btn.btn-secondary.mt-2((click)='checkNow()', [disabled]='!config.store.cloudDriveSync.enabled', translate) Check now
-
-h4.mt-4(translate) Take a copy with you
-p.text-muted(translate) Export and import each use one file with connections and vault ciphertext together.
-button.btn.btn-secondary.me-2((click)='exportPack()', [disabled]='!canExport()', translate) Export config and passwords…
-button.btn.btn-secondary((click)='importPack()', translate) Import config and passwords…
+.form-line
+    .header
+        .title(translate) Take a copy with you
+        .description(translate) Export and import each use one file with connections and vault ciphertext together.
+    .d-flex.flex-wrap.gap-2
+        button.btn.btn-secondary((click)='exportPack()', [disabled]='!canExport()', translate) Export config and passwords…
+        button.btn.btn-secondary((click)='importPack()', translate) Import config and passwords…
 
 .alert.alert-secondary.mt-3(*ngIf='vault.isEnabled() && vault.isOpen() === false')
     span(translate) Vault is locked. Unlock on the Vault tab to view passwords. Ciphertext can still sync and export.
@@ -57,20 +65,30 @@ button.btn.btn-secondary((click)='importPack()', translate) Import config and pa
     span(translate) Vault uses the legacy format. Unlock once with your master password and it will be rewritten to the new format.
 
 p.text-muted.mt-3(*ngIf='keytarInventoryPending')
-    span(translate) Some passwords are still only in {{ keychainLabel }}. They are not in the sync folder or export file.
-    button.btn.btn-link.p-0.ms-1((click)='migrateKeytarManual()', translate) Move {{ keychainLabel }} passwords into the vault
+    span(
+        translate='Some passwords are still only in {keychain}. They are not in the sync folder or export file.',
+        [translateParams]='{keychain: keychainLabel}'
+    )
+    button.btn.btn-link.p-0.ms-1(
+        (click)='migrateKeytarManual()',
+        translate='Move {keychain} passwords into the vault',
+        [translateParams]='{keychain: keychainLabel}'
+    )
 
 .form-line.mt-3
     .header
         .title(translate) Synced
-    p.text-muted(translate) Connection settings and vault ciphertext share one file. Terminal fonts and colors sync too. Serial port names and on-disk private key paths may not match on another computer.
+    p.text-muted.mb-0(translate) Connection settings and vault ciphertext share one file. Terminal fonts and colors sync too. Serial port names and on-disk private key paths may not match on another computer.
 
 .form-line
     .header
         .title(translate) Stays on this computer
-    p.text-muted(translate) Window appearance, hotkeys, window position, UI language, local terminal program paths, passwords still only in {{ keychainLabel }}, master password, and this page's folder path.
+    p.text-muted.mb-0(
+        translate="Window appearance, hotkeys, window position, UI language, local terminal program paths, passwords still only in {keychain}, master password, and this page's folder path.",
+        [translateParams]='{keychain: keychainLabel}'
+    )
 
 .form-line
     .header
         .title(translate) Vault and connections in one file
-    p.text-muted(translate) There is no separate vault file. Ciphertext lives in the sync pack and in exports under vault:. Other computers need the same master password. New ciphertext uses Argon2id and AES-256-GCM (version 2).
+    p.text-muted.mb-0(translate) There is no separate vault file. Ciphertext lives in the sync pack and in exports under vault:. Other computers need the same master password. New ciphertext uses Argon2id and AES-256-GCM (version 2).
