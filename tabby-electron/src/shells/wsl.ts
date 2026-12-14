@@ -60,6 +60,9 @@ export class WSLShellProvider extends ShellProvider {
         const wslPath = `${process.env.windir}\\system32\\wsl.exe`
 
         const lxssPath = 'Software\\Microsoft\\Windows\\CurrentVersion\\Lxss'
+        if (!wnr) {
+            return []
+        }
         const lxss = wnr.getRegistryKey(wnr.HK.CU, lxssPath)
         const shells: Shell[] = []
 
