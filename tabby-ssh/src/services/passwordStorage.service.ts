@@ -177,7 +177,7 @@ export class PasswordStorageService {
                     await keytar.deletePassword(this.getKeytarKeyForConnection(profile), profile.options.user)
                 }
             }
-            for (const pk of profile.options.privateKeys ?? []) {
+            for (const pk of profile.options.privateKeys) {
                 const id = pk
                 if (!id) {
                     continue

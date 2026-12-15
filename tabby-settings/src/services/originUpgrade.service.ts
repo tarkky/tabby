@@ -50,10 +50,10 @@ export class OriginUpgradeService {
             return path.join(os.homedir(), 'Library', 'Application Support', 'tabby', 'config.yaml')
         }
         if (this.hostApp.platform === Platform.Linux) {
-            const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
+            const xdg = process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config')
             return path.join(xdg, 'tabby', 'config.yaml')
         }
-        return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'tabby', 'config.yaml')
+        return path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'tabby', 'config.yaml')
     }
 
     private async readOrigin (): Promise<OriginState> {

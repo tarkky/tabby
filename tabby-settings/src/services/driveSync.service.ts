@@ -335,7 +335,7 @@ export class DriveSyncService {
         for (const name of entries) {
             const lower = name.toLowerCase()
             if ((lower.includes('conflict') || name.includes('冲突')) && name.endsWith('.yaml')) {
-                return await fs.readFile(path.join(syncDir, name), 'utf8')
+                return fs.readFile(path.join(syncDir, name), 'utf8')
             }
         }
         return null
@@ -370,7 +370,7 @@ export class DriveSyncService {
 
     private async showConflictDialog (cloudCopy: boolean, manifest: SyncManifest|null): Promise<void> {
         const deviceName = this.deviceState.deviceName
-        let message: string
+        let message = ''
         if (cloudCopy) {
             message = this.translate.instant(
                 'A cloud conflict copy was found. Tabby will not rename it to the official file.\n' +

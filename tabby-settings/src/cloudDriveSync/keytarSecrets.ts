@@ -8,7 +8,7 @@ export interface KeytarInventory {
 }
 
 function sshProfiles (profiles: any[]): any[] {
-    return (profiles ?? []).filter(p => p.type === 'ssh')
+    return profiles.filter(p => p.type === 'ssh')
 }
 
 function keytarKeyForConnection (profile: any): string {
@@ -65,10 +65,10 @@ export async function inventoryKeytar (profiles: any[], vaultEnabled: boolean): 
 }
 
 export async function migrateKeytarToVault (profiles: any[], vault: {
-    isEnabled (): boolean
-    addSecret (s: any): Promise<void>
-    addSecrets (s: any[]): Promise<void>
-    load (): Promise<any>
+    isEnabled: () => boolean
+    addSecret: (s: any) => Promise<void>
+    addSecrets: (s: any[]) => Promise<void>
+    load: () => Promise<any>
 }): Promise<void> {
     if (!vault.isEnabled()) {
         return

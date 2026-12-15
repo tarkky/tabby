@@ -13,16 +13,53 @@ const EXCLUDED_TOP_LEVEL_KEYS = new Set([
     'cloudDriveSync',
 ])
 
+function mergeProfiles (localProfiles: any[], remoteProfiles: any[]): any[] {
+    const localById = new Map(localProfiles.map(p => [p.id, p]))
+    const remoteById = new Map(remoteProfiles.map(p => [p.id, p]))
+    const ids = new Set([...localById.keys(), ...remoteById.keys()])
+    const result: any[] = []
+    for (const id of ids) {
+        const local = localById.get(id)
+        const remote = remoteById.get(id)
+        if (!remote) {
+            result.push(deepClone(local))
+            continue
+        }
+        if (!local) {
+            result.push(deepClone(remote))
+            continue
+        }
+        const merged = deepClone(remote)
+        if (merged.type === 'local' && local.type === 'local') {
+            merged.options = { ...merged.options }
+            for (const k of LOCAL_PROFILE_OPTION_KEYS) {
+                if (local.options?.[k] !== undefined) {
+                    merged.options[k] = local.options[k]
+                }
+            }
+        }
+        result.push(merged)
+    }
+    return result
+}
+
 export function buildSyncBody (store: Record<string, any>): Record<string, any> {
-    const body = deepClone(store)
-    for (const key of EXCLUDED_TOP_LEVEL_KEYS) {
-        delete body[key]
+    const cloned = deepClone(store)
+    const body: Record<string, any> = {}
+    for (const [key, value] of Object.entries(cloned)) {
+        if (!EXCLUDED_TOP_LEVEL_KEYS.has(key)) {
+            body[key] = value
+        }
     }
     for (const profile of body.profiles ?? []) {
         if (profile.type === 'local' && profile.options) {
-            for (const k of LOCAL_PROFILE_OPTION_KEYS) {
-                delete profile.options[k]
+            const nextOptions: Record<string, any> = {}
+            for (const [key, value] of Object.entries(profile.options)) {
+                if (!(LOCAL_PROFILE_OPTION_KEYS as readonly string[]).includes(key)) {
+                    nextOptions[key] = value
+                }
             }
+            profile.options = nextOptions
         }
     }
     return body
@@ -54,36 +91,6 @@ export function applySyncBodyToLocal (localStore: Record<string, any>, syncBody:
     merged.profiles = mergeProfiles(localStore.profiles ?? [], syncBody.profiles ?? [])
     merged.version = Math.max(localStore.version ?? 0, syncBody.version ?? 0)
     return merged
-}
-
-function mergeProfiles (localProfiles: any[], remoteProfiles: any[]): any[] {
-    const localById = new Map(localProfiles.map(p => [p.id, p]))
-    const remoteById = new Map(remoteProfiles.map(p => [p.id, p]))
-    const ids = new Set([...localById.keys(), ...remoteById.keys()])
-    const result: any[] = []
-    for (const id of ids) {
-        const local = localById.get(id)
-        const remote = remoteById.get(id)
-        if (!remote) {
-            result.push(deepClone(local))
-            continue
-        }
-        if (!local) {
-            result.push(deepClone(remote))
-            continue
-        }
-        const merged = deepClone(remote)
-        if (merged.type === 'local' && local.type === 'local') {
-            merged.options = { ...merged.options }
-            for (const k of LOCAL_PROFILE_OPTION_KEYS) {
-                if (local.options?.[k] !== undefined) {
-                    merged.options[k] = local.options[k]
-                }
-            }
-        }
-        result.push(merged)
-    }
-    return result
 }
 
 export function syncBodiesEqual (a: Record<string, any>, b: Record<string, any>): boolean {

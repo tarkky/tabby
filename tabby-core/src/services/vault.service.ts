@@ -90,13 +90,7 @@ function nodeSupportsArgon2 (): boolean {
 }
 
 export function isStoredVaultV1 (vault: StoredVault): vault is StoredVaultV1 {
-    if (vault.version === 1) {
-        return true
-    }
-    if (vault.version === 2) {
-        return false
-    }
-    return !('cipher' in vault) && 'keySalt' in vault && 'iv' in vault
+    return vault.version === 1
 }
 
 export function isStoredVaultV2 (vault: StoredVault): vault is StoredVaultV2 {
@@ -148,17 +142,23 @@ async function encryptVaultV2 (content: Vault, passphrase: string): Promise<Stor
     const nonce = await promisify(crypto.randomBytes)(V2_NONCE_LENGTH)
     const useArgon2 = nodeSupportsArgon2()
 
-    let key: Buffer
-    let stored: StoredVaultV2
-    if (useArgon2) {
-        key = (crypto as any).argon2Sync(Buffer.from(passphrase), salt, {
+    const key = useArgon2
+        ? (crypto as any).argon2Sync(Buffer.from(passphrase), salt, {
             type: (crypto as any).argon2.argon2id,
             memory: ARGON2_MEMORY_KIB,
             passes: ARGON2_PASSES,
             parallelism: ARGON2_PARALLELISM,
             hashLength: CRYPT_KEY_LENGTH,
+        }) as Buffer
+        : crypto.scryptSync(Buffer.from(passphrase), salt, CRYPT_KEY_LENGTH, {
+            N: SCRYPT_N,
+            r: SCRYPT_R,
+            p: SCRYPT_P,
+            maxmem: 256 * 1024 * 1024,
         })
-        stored = {
+
+    const stored: StoredVaultV2 = useArgon2
+        ? {
             version: 2,
             kdf: 'argon2id',
             kdfParams: {
@@ -172,14 +172,7 @@ async function encryptVaultV2 (content: Vault, passphrase: string): Promise<Stor
             tag: '',
             contents: '',
         }
-    } else {
-        key = crypto.scryptSync(Buffer.from(passphrase), salt, CRYPT_KEY_LENGTH, {
-            N: SCRYPT_N,
-            r: SCRYPT_R,
-            p: SCRYPT_P,
-            maxmem: 256 * 1024 * 1024,
-        })
-        stored = {
+        : {
             version: 2,
             kdf: 'scrypt',
             kdfParams: {
@@ -193,7 +186,6 @@ async function encryptVaultV2 (content: Vault, passphrase: string): Promise<Stor
             tag: '',
             contents: '',
         }
-    }
 
     const plaintext = JSON.stringify(content)
     const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce)
@@ -216,7 +208,7 @@ async function decryptVaultV1 (vault: StoredVaultV1, passphrase: string): Promis
 }
 
 function decryptVaultV2 (vault: StoredVaultV2, passphrase: string): Vault {
-    let key: Buffer
+    let key: Buffer = Buffer.alloc(0)
     try {
         key = deriveVaultKeyV2(passphrase, vault)
     } catch {
