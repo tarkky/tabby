@@ -550,6 +550,60 @@ msgstr "系統金鑰環"
 msgid "Windows Credential Manager"
 msgstr "Windows 認證管理員"
 
+msgid "Import passwords and keys from official Tabby into this build's vault?"
+msgstr "把官方 Tabby 裡的密碼和金鑰匯入這個建置的保險庫？"
+
+msgid "Official Tabby use was detected on this computer. Nothing has been written yet."
+msgstr "偵測到這台電腦用過官方 Tabby。已檢查設定和系統鑰匙圈，尚未寫入。"
+
+msgid "Connections: {count}"
+msgstr "連線：{count} 條"
+
+msgid "SSH passwords in {keychain}: {count}"
+msgstr "{keychain}裡的 SSH 密碼：{count} 條"
+
+msgid "SSH passwords in {keychain}: could not read"
+msgstr "{keychain}裡的 SSH 密碼：無法讀取"
+
+msgid "Private key passphrases in {keychain}: {count}"
+msgstr "私鑰口令：{count} 條"
+
+msgid "Private key passphrases in {keychain}: could not read"
+msgstr "私鑰口令：無法讀取"
+
+msgid "Importable private key files: {count}"
+msgstr "可匯入的私鑰內容：{count} 條"
+
+msgid "Vault ciphertext in config: yes"
+msgstr "已有保險庫密文：有"
+
+msgid "Vault ciphertext in config: no"
+msgstr "已有保險庫密文：沒有"
+
+msgid "After import, these passwords and keys go into this build's vault. A second vault file is not created. The master password is never written to the sync folder or an export file."
+msgstr "匯入之後，這些密碼和金鑰會進入這個建置的保險庫。不會新建第二個保險庫檔。主密碼不會寫入雲端硬碟，也不會寫入匯出檔。"
+
+msgid "A vault already exists in config. Use the same master password to unlock, then add any remaining keychain entries."
+msgstr "目前設定裡已經有保險庫。不會新設一套主密碼。請用原來的主密碼解開，再把還在系統鑰匙圈裡的項目加進去。"
+
+msgid "Import into vault"
+msgstr "匯入到保險庫"
+
+msgid "Don't import"
+msgstr "先不匯入"
+
+msgid "The vault now uses stronger encryption. Your master password is unchanged. Official Tabby cannot open this ciphertext."
+msgstr "保險庫已改用更強的加密。主密碼沒有變。官方 Tabby 打不開這份密文。"
+
+msgid "This build already has its own connections or vault, and an official Tabby config was also found in another folder."
+msgstr "這個建置裡已經有自己的連線或保險庫，同時在另一目錄也發現了官方 Tabby 設定。"
+
+msgid "Automatic import was skipped to avoid overwriting either side. Use Cloud Folder Sync → Import config and passwords… to choose which full file to keep."
+msgstr "為避免覆蓋任一側，已跳過自動匯入。請到「網盤同步」→「匯入設定和密碼…」自行選擇要保留的那一整份檔案。"
+
+msgid "Some private key files could not be imported into the vault and were left as file paths."
+msgstr "部分私鑰檔無法匯入保險庫，仍保留為磁碟路徑。"
+
 
 #: tabby-settings/src/components/configSyncSettingsTab.component.ts:90
 msgid "Config uploaded"

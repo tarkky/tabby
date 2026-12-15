@@ -421,7 +421,6 @@ export class DriveSyncService {
     }
 
     private async resolveUseLocal (manifest: SyncManifest|null): Promise<void> {
-        const syncDir = this.getSyncDir()!
         const nextRev = (manifest?.revision ?? 0) + 1
         await this.writeSyncPackage(nextRev, manifest)
         this.conflictPending = false

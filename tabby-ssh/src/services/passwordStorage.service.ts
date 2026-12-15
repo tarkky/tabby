@@ -178,7 +178,7 @@ export class PasswordStorageService {
                 }
             }
             for (const pk of profile.options.privateKeys ?? []) {
-                const id = typeof pk === 'string' ? pk : pk.id
+                const id = pk
                 if (!id) {
                     continue
                 }

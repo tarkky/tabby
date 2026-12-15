@@ -12,10 +12,8 @@ import { PlatformService } from '../api/platform'
 
 const PBKDF_ITERATIONS = 100000
 const PBKDF_DIGEST = 'sha512'
-const PBKDF_SALT_LENGTH = 64 / 8
 const CRYPT_ALG_V1 = 'aes-256-cbc'
 const CRYPT_KEY_LENGTH = 256 / 8
-const CRYPT_IV_LENGTH = 128 / 8
 
 const ARGON2_MEMORY_KIB = 19456
 const ARGON2_PASSES = 2

@@ -2,10 +2,20 @@ import * as fs from 'fs/promises'
 import * as fsSync from 'fs'
 import * as path from 'path'
 import * as os from 'os'
+import * as crypto from 'crypto'
 import * as yaml from 'js-yaml'
 import { Injectable } from '@angular/core'
-import { lastValueFrom } from 'rxjs'
-import { ConfigService, PlatformService, TranslateService, VaultService, HostAppService, Platform } from 'tabby-core'
+import { firstValueFrom } from 'rxjs'
+import {
+    AppService,
+    ConfigService,
+    PlatformService,
+    TranslateService,
+    VaultService,
+    HostAppService,
+    Platform,
+    VAULT_SECRET_TYPE_FILE,
+} from 'tabby-core'
 import { inventoryKeytar, migrateKeytarToVault } from '../cloudDriveSync/keytarSecrets'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { SetVaultPassphraseModalComponent } from '../components/setVaultPassphraseModal.component'
@@ -26,6 +36,7 @@ export class OriginUpgradeService {
         private translate: TranslateService,
         private hostApp: HostAppService,
         private ngbModal: NgbModal,
+        private app: AppService,
     ) { }
 
     private originPath (): string {
@@ -54,15 +65,22 @@ export class OriginUpgradeService {
     }
 
     private async writeOrigin (state: OriginState): Promise<void> {
+        const prev = await this.readOrigin()
         await fs.mkdir(path.dirname(this.originPath()), { recursive: true })
-        await fs.writeFile(this.originPath(), JSON.stringify({ build: 'tabby-nc', ...state }, null, 2), 'utf8')
+        await fs.writeFile(
+            this.originPath(),
+            JSON.stringify({ build: 'tabby-nc', ...prev, ...state }, null, 2),
+            'utf8',
+        )
     }
 
     async maybePromptOnStartup (): Promise<void> {
-        await lastValueFrom(this.config.ready$)
+        await firstValueFrom(this.config.ready$)
+        // Wait until the main window finished splash/bootstrap so the dialog is visible.
+        await firstValueFrom(this.app.ready$)
+
         const origin = await this.readOrigin()
         if (origin.upgradeImportAnswered) {
-            await this.maybeNotifyVaultUpgrade(origin)
             return
         }
 
@@ -82,19 +100,27 @@ export class OriginUpgradeService {
             scan.keyPassphraseReadFailed
                 ? this.translate.instant('Private key passphrases in {keychain}: could not read', { keychain: keychainLabel })
                 : this.translate.instant('Private key passphrases in {keychain}: {count}', { keychain: keychainLabel, count: scan.keyPassphrases }),
-            this.translate.instant('Vault ciphertext in config: {value}', { value: scan.hasVault ? this.translate.instant('yes') : this.translate.instant('no') }),
+            this.translate.instant('Importable private key files: {count}', { count: scan.privateKeyFiles }),
+            scan.hasVault
+                ? this.translate.instant('Vault ciphertext in config: yes')
+                : this.translate.instant('Vault ciphertext in config: no'),
+            '',
+            this.translate.instant('After import, these passwords and keys go into this build\'s vault. A second vault file is not created. The master password is never written to the sync folder or an export file.'),
         ]
         if (scan.hasVault) {
-            lines.push(this.translate.instant('A vault already exists in config. Use the same master password to unlock, then add any remaining keychain entries.'))
+            lines.push(
+                '',
+                this.translate.instant('A vault already exists in config. Use the same master password to unlock, then add any remaining keychain entries.'),
+            )
         }
 
         const result = await this.platform.showMessageBox({
-            type: 'question',
-            title: this.translate.instant('Import passwords and keys from official Tabby into this build\'s vault?'),
-            message: lines.join('\n'),
+            type: 'warning',
+            message: this.translate.instant('Import passwords and keys from official Tabby into this build\'s vault?'),
+            detail: lines.join('\n'),
             buttons: [
                 this.translate.instant('Import into vault'),
-                this.translate.instant('Not now'),
+                this.translate.instant('Don\'t import'),
             ],
             defaultId: 1,
             cancelId: 1,
@@ -105,9 +131,13 @@ export class OriginUpgradeService {
             return
         }
 
-        await this.runImport(scan)
+        const imported = await this.runImport(scan)
+        if (!imported) {
+            // Cancelled passphrase / unlock — same as "Don't import" per approval §2.9.
+            await this.writeOrigin({ upgradeImportAnswered: true, upgradeImportChoice: 'skip' })
+            return
+        }
         await this.writeOrigin({ upgradeImportAnswered: true, upgradeImportChoice: 'imported' })
-        await this.maybeNotifyVaultUpgrade(await this.readOrigin())
     }
 
     private keychainLabel (): string {
@@ -120,16 +150,51 @@ export class OriginUpgradeService {
         return this.translate.instant('Windows Credential Manager')
     }
 
+    private privateKeyPath (pk: unknown): string|null {
+        if (typeof pk === 'string') {
+            return pk
+        }
+        if (pk && typeof pk === 'object' && typeof (pk as any).id === 'string') {
+            return (pk as any).id
+        }
+        return null
+    }
+
+    private countReadablePrivateKeyFiles (profiles: any[]): number {
+        let count = 0
+        for (const profile of profiles) {
+            if (profile.type !== 'ssh') {
+                continue
+            }
+            for (const pk of profile.options?.privateKeys ?? []) {
+                const id = this.privateKeyPath(pk)
+                if (!id || id.startsWith('vault://')) {
+                    continue
+                }
+                try {
+                    if (fsSync.existsSync(id) && fsSync.statSync(id).isFile()) {
+                        count++
+                    }
+                } catch {
+                    // skip unreadable
+                }
+            }
+        }
+        return count
+    }
+
     private async scanOfficialSignals (): Promise<{
         shouldPrompt: boolean
         connections: number
         sshPasswords: number
         keyPassphrases: number
+        privateKeyFiles: number
         sshPasswordReadFailed: boolean
         keyPassphraseReadFailed: boolean
         hasVault: boolean
         profiles: any[]
         externalConfig: any|null
+        currentHasOwnData: boolean
     }> {
         const currentPath = this.platform.getConfigPath()
         let currentCfg: any = {}
@@ -147,36 +212,56 @@ export class OriginUpgradeService {
         ].filter((p, i, a) => a.findIndex(x => x.id === p.id) === i)
         const syncable = profiles.filter(p => ['ssh', 'telnet', 'serial'].includes(p.type))
         const hasVault = !!(currentCfg.vault || externalCfg?.vault)
-        const inv = await inventoryKeytar(profiles, this.vault.isEnabled())
-        const shouldPrompt = syncable.length > 0 || hasVault || inv.sshPasswords > 0 || inv.keyPassphrases > 0 || !!externalCfg
+        // Always inventory keytar for the prompt counts, even if a vault already exists.
+        const inv = await inventoryKeytar(profiles, false)
+        const privateKeyFiles = this.countReadablePrivateKeyFiles(profiles)
+        const currentSyncable = (currentCfg.profiles ?? []).filter((p: any) => ['ssh', 'telnet', 'serial'].includes(p.type))
+        const currentHasOwnData = currentSyncable.length > 0 || !!currentCfg.vault
+        const shouldPrompt = syncable.length > 0 || hasVault || inv.sshPasswords > 0 || inv.keyPassphrases > 0 || privateKeyFiles > 0 || !!externalCfg
         return {
             shouldPrompt,
             connections: syncable.length,
             sshPasswords: inv.sshPasswords,
             keyPassphrases: inv.keyPassphrases,
+            privateKeyFiles,
             sshPasswordReadFailed: inv.sshPasswordReadFailed,
             keyPassphraseReadFailed: inv.keyPassphraseReadFailed,
             hasVault,
             profiles,
             externalConfig: externalCfg,
+            currentHasOwnData,
         }
     }
 
-    private async runImport (scan: Awaited<ReturnType<typeof this.scanOfficialSignals>>): Promise<void> {
+    private async runImport (scan: Awaited<ReturnType<typeof this.scanOfficialSignals>>): Promise<boolean> {
+        // Both sides already have connection/vault data: do not silently merge.
+        // Leave unanswered so the next launch can ask again; Cloud Folder Sync page
+        // can still do a full YAML import with the three-button conflict UI.
+        if (scan.externalConfig && scan.currentHasOwnData) {
+            await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('This build already has its own connections or vault, and an official Tabby config was also found in another folder.'),
+                detail: this.translate.instant('Automatic import was skipped to avoid overwriting either side. Use Cloud Folder Sync → Import config and passwords… to choose which full file to keep.'),
+                buttons: [this.translate.instant('OK')],
+            })
+            return false
+        }
+
         if (!this.vault.isEnabled()) {
             const modal = this.ngbModal.open(SetVaultPassphraseModalComponent)
             const passphrase = await modal.result.catch(() => null)
             if (!passphrase) {
-                return
+                return false
             }
             await this.vault.setEnabled(true, passphrase)
         } else if (!this.vault.isOpen()) {
             try {
                 await this.vault.getPassphrase()
             } catch {
-                return
+                return false
             }
         }
+
         if (scan.externalConfig && !(this.config.store.profiles?.length)) {
             this.config.store.profiles ??= []
             for (const p of scan.externalConfig.profiles ?? []) {
@@ -190,7 +275,69 @@ export class OriginUpgradeService {
             }
             await this.config.save()
         }
+
         await migrateKeytarToVault(this.config.store.profiles ?? [], this.vault)
+        await this.migratePrivateKeyFilesToVault(this.config.store.profiles ?? [])
+        await this.config.save()
+        return true
+    }
+
+    private async migratePrivateKeyFilesToVault (profiles: any[]): Promise<void> {
+        if (!this.vault.isEnabled()) {
+            return
+        }
+        let changed = false
+        const skipped: string[] = []
+        for (const profile of profiles) {
+            if (profile.type !== 'ssh' || !Array.isArray(profile.options?.privateKeys)) {
+                continue
+            }
+            const next: string[] = []
+            for (const pk of profile.options.privateKeys) {
+                const id = this.privateKeyPath(pk)
+                if (!id) {
+                    continue
+                }
+                if (id.startsWith('vault://')) {
+                    next.push(id)
+                    continue
+                }
+                try {
+                    if (!fsSync.existsSync(id) || !fsSync.statSync(id).isFile()) {
+                        skipped.push(id)
+                        next.push(id)
+                        continue
+                    }
+                    const contents = await fs.readFile(id)
+                    const fileId = crypto.randomBytes(32).toString('hex')
+                    await this.vault.addSecret({
+                        type: VAULT_SECRET_TYPE_FILE,
+                        key: {
+                            id: fileId,
+                            description: path.basename(id),
+                        },
+                        value: contents.toString('base64'),
+                    })
+                    next.push(`vault://${fileId}`)
+                    changed = true
+                } catch {
+                    skipped.push(id)
+                    next.push(id)
+                }
+            }
+            profile.options.privateKeys = next
+        }
+        if (skipped.length) {
+            await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('Some private key files could not be imported into the vault and were left as file paths.'),
+                detail: skipped.join('\n'),
+                buttons: [this.translate.instant('OK')],
+            })
+        }
+        if (changed) {
+            // profiles mutated in place; caller saves config
+        }
     }
 
     async maybeNotifyVaultUpgrade (_origin: OriginState): Promise<void> {
@@ -199,10 +346,10 @@ export class OriginUpgradeService {
             return
         }
         await this.platform.showMessageBox({
-            type: 'info',
+            type: 'warning',
             message: this.translate.instant('The vault now uses stronger encryption. Your master password is unchanged. Official Tabby cannot open this ciphertext.'),
             buttons: [this.translate.instant('OK')],
         })
-        await this.writeOrigin({ ...o, vaultUpgradeNotified: true })
+        await this.writeOrigin({ vaultUpgradeNotified: true })
     }
 }
