@@ -204,8 +204,12 @@ export class ElectronPlatformService extends PlatformService {
         }
     }
 
-    openPath (p: string): void {
-        this.electron.shell.openPath(p)
+    async openPath (p: string): Promise<void> {
+        // Electron returns '' on success and an error message string on failure — must await.
+        const errorMessage = await this.electron.shell.openPath(p)
+        if (errorMessage) {
+            throw new Error(errorMessage)
+        }
     }
 
     getOSRelease (): string {

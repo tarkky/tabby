@@ -258,7 +258,11 @@ export abstract class PlatformService {
         throw new Error('Not implemented')
     }
 
-    openPath (path: string): void {
+    /**
+     * Open a file or folder with the OS shell.
+     * Resolves on success; rejects with an Error when the OS cannot open the path.
+     */
+    async openPath (_path: string): Promise<void> {
         throw new Error('Not implemented')
     }
 

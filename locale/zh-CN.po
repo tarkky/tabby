@@ -2748,3 +2748,12 @@ msgstr "缩小"
 msgctxt "[Dynamic] port forwarding"
 msgid "id.port-forwarding.dynamic"
 msgstr "动态端口转发"
+
+msgid "Could not open folder: {path}"
+msgstr "无法打开文件夹：{path}"
+
+msgid "Could not open folder: {error}"
+msgstr "无法打开文件夹：{error}"
+
+msgid "Could not create sync folder: {error}"
+msgstr "无法创建同步文件夹：{error}"

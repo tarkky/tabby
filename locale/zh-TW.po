@@ -2741,3 +2741,12 @@ msgctxt "[Dynamic] port forwarding"
 msgid "id.port-forwarding.dynamic"
 msgstr "動態通訊埠轉發"
 
+
+msgid "Could not open folder: {path}"
+msgstr "無法開啟資料夾：{path}"
+
+msgid "Could not open folder: {error}"
+msgstr "無法開啟資料夾：{error}"
+
+msgid "Could not create sync folder: {error}"
+msgstr "無法建立同步資料夾：{error}"

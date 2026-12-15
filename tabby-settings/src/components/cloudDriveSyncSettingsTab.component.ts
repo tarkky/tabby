@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, HostBinding } from '@angular/core'
+import { spawn } from 'child_process'
 import * as fs from 'fs/promises'
+import * as fsSync from 'fs'
 import * as path from 'path'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import {
@@ -118,21 +120,60 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
     async openInFileManager (): Promise<void> {
         const folder = this.config.store.cloudDriveSync.folderPath
         if (!folder) {
+            this.notifications.error(this.translate.instant('No folder selected yet'))
             return
         }
-        // Prefer the sync/ subfolder once it exists; create it so Explorer has a real path.
-        // showItemInFolder does nothing for missing paths — openPath opens a folder in Explorer/Finder.
-        let target = folder
+
+        const resolvedFolder = path.resolve(folder)
+        if (!fsSync.existsSync(resolvedFolder)) {
+            this.notifications.error(this.translate.instant('Could not open folder: {path}', { path: resolvedFolder }))
+            return
+        }
+
+        // Prefer sync/ under the selected folder; create it so Explorer always has a real directory.
+        let target = resolvedFolder
         const syncDir = this.driveSync.getSyncDir()
         if (syncDir) {
             try {
                 await fs.mkdir(syncDir, { recursive: true })
-                target = syncDir
-            } catch {
-                // Fall back to the selected cloud folder.
+                target = path.resolve(syncDir)
+            } catch (err) {
+                this.notifications.error(this.translate.instant(
+                    'Could not create sync folder: {error}',
+                    { error: err instanceof Error ? err.message : String(err) },
+                ))
+                return
             }
         }
-        this.platform.openPath(target)
+
+        try {
+            await this.platform.openPath(target)
+            return
+        } catch (err) {
+            // Windows: shell.openPath sometimes fails on substituted/cloud drives (e.g. Z:\ OneDrive).
+            // explorer.exe is reliable; ignore its odd exit codes via detached spawn.
+            if (this.hostApp.platform === Platform.Windows) {
+                try {
+                    const child = spawn('explorer.exe', [target], {
+                        detached: true,
+                        stdio: 'ignore',
+                        windowsHide: true,
+                    })
+                    child.unref()
+                    return
+                } catch (explorerErr) {
+                    this.notifications.error(this.translate.instant(
+                        'Could not open folder: {error}',
+                        { error: explorerErr instanceof Error ? explorerErr.message : String(explorerErr) },
+                    ))
+                    return
+                }
+            }
+            this.notifications.error(this.translate.instant(
+                'Could not open folder: {error}',
+                { error: err instanceof Error ? err.message : String(err) },
+            ))
+        }
     }
 
     async toggleEnabled (enabled: boolean): Promise<void> {
