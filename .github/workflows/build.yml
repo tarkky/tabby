@@ -559,3 +559,64 @@ jobs:
       with:
         name: Windows portable build (${{matrix.arch}})
         path: artifact-portable
+
+  # Put successful package artifacts on the repo Releases page (prerelease).
+  # Artifacts alone expire; Releases stay until you delete them.
+  Publish-Release:
+    name: Publish-Release
+    needs: [Lint, macOS-Build, Linux-Build, Windows-Build]
+    if: |
+      always() &&
+      needs.Lint.result == 'success' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/feature/cloud-drive-sync')
+      )
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+    - name: Download all build artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: artifacts
+        merge-multiple: false
+
+    - name: Flatten files for the release
+      run: |
+        mkdir -p release-files
+        # Each artifact is a folder; copy real installers (skip empty dirs)
+        find artifacts -type f ! -name '*.txt' -print0 | while IFS= read -r -d '' f; do
+          base=$(basename "$f")
+          # Avoid overwriting identical names from different arches by prefixing parent folder
+          parent=$(basename "$(dirname "$f")")
+          out="$base"
+          if [ -e "release-files/$out" ]; then
+            out="${parent}__${base}"
+          fi
+          cp "$f" "release-files/$out"
+          echo "staged $out"
+        done
+        ls -lah release-files
+        test "$(find release-files -type f | wc -l)" -gt 0
+
+    - name: Publish / update prerelease
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: cloud-drive-sync-ci
+        name: Cloud Drive Sync — CI packages
+        prerelease: true
+        generate_release_notes: false
+        body: |
+          Automatic package drop from **Package-Build** (not a formal versioned release).
+
+          - Branch / commit: `${{ github.ref_name }}` / `${{ github.sha }}`
+          - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - macOS builds may be unsigned; Linux/Windows from the same run are included when that job succeeded.
+
+          Re-run **Package-Build** (or push to `feature/cloud-drive-sync`) to refresh the files on this release.
+        files: |
+          release-files/*
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
