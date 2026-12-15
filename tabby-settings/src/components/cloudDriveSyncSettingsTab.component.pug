@@ -7,7 +7,7 @@ h3.mb-3(translate) Cloud folder sync
     .header
         .title(translate) Sync folder
         .description(translate) Pick a dedicated folder that your cloud drive already syncs, for example OneDrive\Apps\Tabby-nc.
-    .btn-group
+    .d-flex.flex-wrap.gap-2
         button.btn.btn-secondary((click)='pickFolder()', translate) Select folder…
         button.btn.btn-secondary(
             *ngIf='config.store.cloudDriveSync.folderPath',
@@ -46,7 +46,7 @@ h3.mb-3(translate) Cloud folder sync
         translate='SSH passwords and private keys saved only in {keychain} cannot be synced or exported. Set a vault master password first. It is never written to the sync folder or export file.',
         [translateParams]='{keychain: keychainLabel}'
     )
-    .btn-group
+    .d-flex.flex-wrap.gap-2
         button.btn.btn-primary((click)='setupVault()', translate) Set master password
         button.btn.btn-secondary((click)='config.store.cloudDriveSync.enabled = false', translate) Not now
 
@@ -70,7 +70,7 @@ h3.mb-3(translate) Cloud folder sync
     .header
         .title(translate) Take a copy with you
         .description(translate) Export and import each use one file with connections and vault ciphertext together.
-    .btn-group
+    .d-flex.flex-wrap.gap-2
         button.btn.btn-secondary(
             (click)='exportPack()',
             [disabled]='!canExport()',

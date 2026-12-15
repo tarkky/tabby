@@ -146,34 +146,45 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
             }
         }
 
+        if (this.hostApp.platform === Platform.Windows) {
+            // Prefer `cmd /c start` so Explorer is activated in front of Tabby.
+            // Plain shell.openPath / explorer.exe often leave the window behind the focused app.
+            try {
+                await this.openFolderInWindowsExplorer(target)
+                return
+            } catch (explorerErr) {
+                this.notifications.error(this.translate.instant(
+                    'Could not open folder: {error}',
+                    { error: explorerErr instanceof Error ? explorerErr.message : String(explorerErr) },
+                ))
+                return
+            }
+        }
+
         try {
             await this.platform.openPath(target)
-            return
         } catch (err) {
-            // Windows: shell.openPath sometimes fails on substituted/cloud drives (e.g. Z:\ OneDrive).
-            // explorer.exe is reliable; ignore its odd exit codes via detached spawn.
-            if (this.hostApp.platform === Platform.Windows) {
-                try {
-                    const child = spawn('explorer.exe', [target], {
-                        detached: true,
-                        stdio: 'ignore',
-                        windowsHide: true,
-                    })
-                    child.unref()
-                    return
-                } catch (explorerErr) {
-                    this.notifications.error(this.translate.instant(
-                        'Could not open folder: {error}',
-                        { error: explorerErr instanceof Error ? explorerErr.message : String(explorerErr) },
-                    ))
-                    return
-                }
-            }
             this.notifications.error(this.translate.instant(
                 'Could not open folder: {error}',
                 { error: err instanceof Error ? err.message : String(err) },
             ))
         }
+    }
+
+    /** Open a folder in Explorer and bring that window to the foreground. */
+    private openFolderInWindowsExplorer (target: string): Promise<void> {
+        return new Promise((resolve, reject) => {
+            const child = spawn('cmd.exe', ['/c', 'start', '', 'explorer.exe', target], {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+            })
+            child.once('error', reject)
+            // `start` returns quickly; unref so we don't keep the renderer waiting on Explorer.
+            child.unref()
+            // Give the new Explorer window a moment to activate above Tabby.
+            setTimeout(() => resolve(), 150)
+        })
     }
 
     async toggleEnabled (enabled: boolean): Promise<void> {
