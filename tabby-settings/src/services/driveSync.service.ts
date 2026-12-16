@@ -302,8 +302,11 @@ export class DriveSyncService {
     }
 
     private localBody (): Record<string, any> {
-        // ConfigProxy getters are not reliably walked by deepClone — stringify first.
-        const plain = JSON.parse(JSON.stringify(this.config.store))
+        // Must use the raw store snapshot — ConfigProxy breaks deepClone/JSON.stringify
+        // and then export shows no dialog / sync stays on "watching" with an empty sync/.
+        const plain = typeof (this.config as any).getPlainStore === 'function'
+            ? (this.config as any).getPlainStore()
+            : JSON.parse(JSON.stringify(this.config.store))
         return buildSyncBody(plain)
     }
 
@@ -552,14 +555,17 @@ export class DriveSyncService {
 
     private async writeSyncPackage (revision: number, previousManifest: SyncManifest|null): Promise<void> {
         const syncDir = this.getSyncDir()!
-        const body = this.localBody()
-        const yamlText = serializeSyncBody(body)
-        const hash = contentHash(yamlText)
         const stateTmp = path.join(syncDir, 'state.v1.yaml.tmp')
         const statePath = path.join(syncDir, 'state.v1.yaml')
         const manifestPath = path.join(syncDir, 'manifest.json')
 
         try {
+            // localBody/serialize must be inside try — otherwise a ConfigProxy throw
+            // leaves Status stuck on "watching" with an empty sync/.
+            const body = this.localBody()
+            const yamlText = serializeSyncBody(body)
+            const hash = contentHash(yamlText)
+
             if (fsSync.existsSync(statePath)) {
                 await fs.copyFile(statePath, path.join(syncDir, 'state.v1.yaml.bak'))
             }
@@ -599,14 +605,22 @@ export class DriveSyncService {
         }
     }
 
-    async exportToFile (): Promise<void> {
-        const body = this.localBody()
-        const yamlText = serializeSyncBody(body)
+    /** @returns true if a file was written; false if the user canceled the dialog. */
+    async exportToFile (): Promise<boolean> {
+        let yamlText: string
+        try {
+            yamlText = serializeSyncBody(this.localBody())
+        } catch (err) {
+            this.lastError = err instanceof Error ? err.message : String(err)
+            console.error('[cloud-drive-sync] export build failed', err)
+            throw err
+        }
         const filePath = await this.platform.saveYamlFile('tabby-export.yaml', yamlText.length)
         if (!filePath) {
-            return
+            return false
         }
         await fs.writeFile(filePath, yamlText, 'utf8')
+        return true
     }
 
     async importFromFile (): Promise<void> {

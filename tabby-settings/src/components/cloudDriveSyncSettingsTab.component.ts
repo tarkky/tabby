@@ -268,14 +268,36 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
 
     async exportPack (): Promise<void> {
         if (!this.canExport()) {
+            this.notifications.error(this.translate.instant('Set a vault master password first.'))
             return
         }
-        await this.maybeKeytarPrompt()
-        await this.driveSync.exportToFile()
+        try {
+            await this.maybeKeytarPrompt()
+        } catch (err) {
+            console.warn('[cloud-drive-sync] keytar prompt failed', err)
+        }
+        try {
+            const wrote = await this.driveSync.exportToFile()
+            if (wrote) {
+                this.notifications.notice(this.translate.instant('Export finished'))
+            }
+        } catch (err) {
+            this.notifications.error(
+                this.translate.instant('Export failed'),
+                err instanceof Error ? err.message : String(err),
+            )
+        }
     }
 
     async importPack (): Promise<void> {
-        await this.driveSync.importFromFile()
+        try {
+            await this.driveSync.importFromFile()
+        } catch (err) {
+            this.notifications.error(
+                this.translate.instant('Import failed'),
+                err instanceof Error ? err.message : String(err),
+            )
+        }
     }
 
     async checkNow (): Promise<void> {

@@ -274,12 +274,22 @@ export class ConfigService {
     }
 
     /**
+     * Plain JSON snapshot of the live store (not ConfigProxy).
+     * Use for sync/export — deepClone/JSON.stringify on the proxy can throw or drop fields.
+     */
+    getPlainStore (): Record<string, any> {
+        if (!this._store) {
+            return {}
+        }
+        return JSON.parse(JSON.stringify(this._store))
+    }
+
+    /**
      * Reads config YAML as string
      */
     readRaw (): string {
         // Scrub undefined values
-        const cleanStore = JSON.parse(JSON.stringify(this._store))
-        return yaml.dump(cleanStore)
+        return yaml.dump(this.getPlainStore())
     }
 
     /**

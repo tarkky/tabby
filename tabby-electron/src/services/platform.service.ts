@@ -380,14 +380,16 @@ export class ElectronPlatformService extends PlatformService {
     }
 
     async pickYamlFile (): Promise<string | null> {
-        const result = await this.electron.dialog.showOpenDialog(
-            this.hostWindow.getWindow(),
-            {
-                buttonLabel: this.translate.instant('Open'),
-                properties: ['openFile'],
-                filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
-            },
-        )
+        const opts = {
+            buttonLabel: this.translate.instant('Open'),
+            properties: ['openFile' as const],
+            filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
+        }
+        // Prefer no parent on Linux — with a BrowserWindow parent the dialog often
+        // never appears (Wayland/GTK) and the promise resolves as canceled.
+        const result = process.platform === 'linux'
+            ? await this.electron.dialog.showOpenDialog(opts)
+            : await this.electron.dialog.showOpenDialog(this.hostWindow.getWindow(), opts)
         if (result.canceled || !result.filePaths.length) {
             return null
         }
@@ -395,14 +397,14 @@ export class ElectronPlatformService extends PlatformService {
     }
 
     async saveYamlFile (defaultName: string, _size: number): Promise<string | null> {
-        const result = await this.electron.dialog.showSaveDialog(
-            this.hostWindow.getWindow(),
-            {
-                defaultPath: defaultName,
-                filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
-            },
-        )
-        if (!result.filePath) {
+        const opts = {
+            defaultPath: defaultName,
+            filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
+        }
+        const result = process.platform === 'linux'
+            ? await this.electron.dialog.showSaveDialog(opts)
+            : await this.electron.dialog.showSaveDialog(this.hostWindow.getWindow(), opts)
+        if (result.canceled || !result.filePath) {
             return null
         }
         return result.filePath
