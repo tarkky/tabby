@@ -22,7 +22,7 @@ export interface PpkConvertFailure {
 export type PpkConvertResult = PpkConvertSuccess | PpkConvertFailure
 
 function isPpkError (err: unknown): err is PPKError {
-    return !!err && typeof err === 'object' && (err as PPKError).name === 'PPKError'
+    return !!err && typeof err === 'object' && (err as { name?: string }).name === 'PPKError'
 }
 
 function failureFromError (err: unknown): PpkConvertFailure {
@@ -77,7 +77,7 @@ export async function convertPpkToOpenSSH (
 ): Promise<PpkConvertResult> {
     try {
         const result = await parseFromString(ppkContent, passphrase)
-        if (!result?.privateKey) {
+        if (!result.privateKey) {
             return { ok: false, reason: 'error', message: 'Conversion produced no private key' }
         }
         return { ok: true, privateKey: result.privateKey }
@@ -92,7 +92,7 @@ export async function convertPpkToOpenSSH (
  */
 export async function convertPpkWithPassphraseCandidates (
     ppkContent: string,
-    candidates: Array<string|null|undefined>,
+    candidates: (string|null|undefined)[],
 ): Promise<PpkConvertResult> {
     const tried = new Set<string>()
     let last: PpkConvertResult = {
