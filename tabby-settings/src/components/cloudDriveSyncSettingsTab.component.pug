@@ -1,0 +1,112 @@
+.alert.alert-info.mb-3
+    div(translate) Cloud folder sync relies on the OneDrive, Dropbox, or iCloud desktop app on this computer. Tabby does not log into those services and does not need its own server.
+
+.form-line
+    .header
+        .title(translate) Sync folder
+        .description(translate) Pick a dedicated folder that your cloud drive already syncs, for example OneDrive\Apps\Tabby-nc.
+    .d-flex.flex-wrap.gap-2
+        button.btn.btn-secondary((click)='pickFolder()', translate) Select folder…
+        button.btn.btn-secondary(
+            *ngIf='config.store.cloudDriveSync.folderPath',
+            (click)='openInFileManager()'
+        ) {{ openFolderButtonLabel }}
+
+.mb-3(*ngIf='config.store.cloudDriveSync.folderPath')
+    .text-muted.text-break {{ config.store.cloudDriveSync.folderPath }}
+.mb-3(*ngIf='!config.store.cloudDriveSync.folderPath')
+    .text-muted(translate) No folder selected yet
+.alert.alert-warning.mb-3(*ngIf='folderWarning') {{ folderWarning }}
+
+.form-line
+    .header
+        .title(translate) This computer's display name
+        .description(translate) Shown in conflict prompts. Not a password.
+    input.form-control(
+        type='text',
+        [(ngModel)]='config.store.cloudDriveSync.deviceName',
+        (change)='onDeviceNameChange()'
+    )
+
+.form-line
+    .header
+        .title(translate) Enable cloud folder sync
+        .description(translate) Write the sync pack when you save, and watch for updates from other computers. When off, this computer stops reading and writing the sync folder. Existing files stay.
+    toggle(
+        [(ngModel)]='config.store.cloudDriveSync.enabled',
+        (ngModelChange)='toggleEnabled($event)',
+        [disabled]='!config.store.cloudDriveSync.folderPath || !vault.isEnabled()'
+    )
+
+.alert.alert-warning.mb-3(*ngIf='!vault.isEnabled()')
+    .fw-bold(translate) Passwords will not follow to another computer yet
+    p.mb-2(
+        translate='SSH passwords and private keys saved only in {keychain} cannot be synced or exported. Set a vault master password first. It is never written to the sync folder or export file.',
+        [translateParams]='{keychain: keychainLabel}'
+    )
+    .d-flex.flex-wrap.gap-2
+        button.btn.btn-primary((click)='setupVault()', translate) Set master password
+        button.btn.btn-secondary((click)='config.store.cloudDriveSync.enabled = false', translate) Not now
+
+.form-line
+    .header
+        .title(translate) Status
+        .description
+            span {{ statusLabel(driveSync.status) }}
+            span(*ngIf='driveSync.lastAlignedDisplay')
+                |  ·
+                span(translate) Last aligned
+                |  {{ driveSync.lastAlignedDisplay }}
+            .mt-1(translate) Times are for display only; they are not used to decide which side wins.
+    button.btn.btn-secondary(
+        (click)='checkNow()',
+        [disabled]='!config.store.cloudDriveSync.enabled',
+        translate
+    ) Check now
+
+.form-line
+    .header
+        .title(translate) Take a copy with you
+        .description(translate) Export and import each use one file with connections and vault ciphertext together.
+    .d-flex.flex-wrap.gap-2
+        button.btn.btn-secondary(
+            (click)='exportPack()',
+            [disabled]='!canExport()',
+            translate
+        ) Export config and passwords…
+        button.btn.btn-secondary((click)='importPack()', translate) Import config and passwords…
+
+.alert.alert-secondary.mb-3(*ngIf='vault.isEnabled() && vault.isOpen() === false')
+    span(translate) Vault is locked. Unlock on the Vault tab to view passwords. Ciphertext can still sync and export.
+
+.alert.alert-info.mb-3(*ngIf='driveSync.isVaultVersion1()')
+    span(translate) Vault uses the legacy format. Unlock once with your master password and it will be rewritten to the new format.
+
+.mb-3(*ngIf='keytarInventoryPending')
+    span.text-muted(
+        translate='Some passwords are still only in {keychain}. They are not in the sync folder or export file.',
+        [translateParams]='{keychain: keychainLabel}'
+    )
+    button.btn.btn-link.ms-1(
+        (click)='migrateKeytarManual()',
+        translate='Move {keychain} passwords into the vault',
+        [translateParams]='{keychain: keychainLabel}'
+    )
+
+.form-line
+    .header
+        .title(translate) Synced
+        .description(translate) Connection settings and vault ciphertext share one file. Terminal fonts and colors sync too. Serial port names and on-disk private key paths may not match on another computer.
+
+.form-line
+    .header
+        .title(translate) Stays on this computer
+        .description(
+            translate="Window appearance, hotkeys, window position, UI language, local terminal program paths, passwords still only in {keychain}, master password, and this page's folder path.",
+            [translateParams]='{keychain: keychainLabel}'
+        )
+
+.form-line
+    .header
+        .title(translate) Vault and connections in one file
+        .description(translate) There is no separate vault file. Ciphertext lives in the sync pack and in exports under vault:. Other computers need the same master password. New ciphertext uses Argon2id and AES-256-GCM (version 2).

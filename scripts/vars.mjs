@@ -10,12 +10,21 @@ const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 
 const electronInfo = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../node_modules/electron/package.json')))
 
-export let version = childProcess.execSync('git describe --tags', { encoding:'utf-8' })
-version = version.substring(1).trim()
-version = version.replace('-', '-c')
+// Forks on GitHub often have no tags; `git describe --tags` then fails and
+// breaks yarn postinstall (install-deps). Fall back to a nightly version.
+export let version
+try {
+    version = childProcess.execSync('git describe --tags', { encoding: 'utf-8' })
+    version = version.substring(1).trim()
+    version = version.replace('-', '-c')
 
-if (version.includes('-c')) {
-    version = semver.inc(version, 'prepatch').replace('-0', `-nightly.${process.env.REV ?? 0}`)
+    if (version.includes('-c')) {
+        version = semver.inc(version, 'prepatch').replace('-0', `-nightly.${process.env.REV ?? 0}`)
+    }
+} catch {
+    const rev = process.env.REV ?? childProcess.execSync('git rev-parse --short HEAD', { encoding: 'utf-8' }).trim()
+    version = `0.0.0-nightly.${rev}`
+    console.warn(`[vars] git describe --tags failed; using fallback version ${version}`)
 }
 
 export const builtinPlugins = [

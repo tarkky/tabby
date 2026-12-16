@@ -14,6 +14,12 @@ export class SettingsConfigProvider extends ConfigProvider {
                 vault: true,
             },
         },
+        cloudDriveSync: {
+            enabled: false,
+            folderPath: null,
+            deviceName: null,
+            keytarPromptAnswered: false,
+        },
         hotkeys: {
             'settings-tab': {
                 __nonStructural: true,

@@ -258,7 +258,11 @@ export abstract class PlatformService {
         throw new Error('Not implemented')
     }
 
-    openPath (path: string): void {
+    /**
+     * Open a file or folder with the OS shell.
+     * Resolves on success; rejects with an Error when the OS cannot open the path.
+     */
+    async openPath (_path: string): Promise<void> {
         throw new Error('Not implemented')
     }
 
@@ -273,7 +277,9 @@ export abstract class PlatformService {
     abstract setErrorHandler (handler: (_: any) => void): void
     abstract popupContextMenu (menu: MenuItemOptions[], event?: MouseEvent): void
     abstract showMessageBox (options: MessageBoxOptions): Promise<MessageBoxResult>
-    abstract pickDirectory (): Promise<string | null>
+    abstract pickDirectory (title?: string, buttonLabel?: string): Promise<string | null>
+    abstract pickYamlFile (): Promise<string | null>
+    abstract saveYamlFile (defaultName: string, size: number): Promise<string | null>
     abstract quit (): void
 }
 

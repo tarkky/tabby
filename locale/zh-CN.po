@@ -382,6 +382,229 @@ msgstr "配置文件"
 msgid "Config sync"
 msgstr "配置同步"
 
+msgid "Cloud folder sync"
+msgstr "网盘同步"
+
+msgid "Cloud folder sync relies on the OneDrive, Dropbox, or iCloud desktop app on this computer. Tabby does not log into those services and does not need its own server."
+msgstr "网盘同步依赖本机已安装的 OneDrive、Dropbox 或 iCloud 桌面应用。Tabby 不会登录这些服务，也不需要自己的服务器。"
+
+msgid "Sync folder"
+msgstr "同步文件夹"
+
+msgid "Pick a dedicated folder that your cloud drive already syncs, for example OneDrive\\Apps\\Tabby-nc."
+msgstr "请选择云盘中已在同步的专用文件夹，例如 OneDrive\\Apps\\Tabby-nc。"
+
+msgid "No folder selected yet"
+msgstr "尚未选择文件夹"
+
+msgid "Select folder…"
+msgstr "选择文件夹…"
+
+msgid "Open in {app}"
+msgstr "在{app}中打开"
+
+msgid "File Explorer"
+msgstr "文件资源管理器"
+
+msgid "Finder"
+msgstr "Finder"
+
+msgid "file manager"
+msgstr "文件管理器"
+
+msgid "This computer's display name"
+msgstr "此电脑的显示名称"
+
+msgid "Shown in conflict prompts. Not a password."
+msgstr "用于冲突提示中显示。不是密码。"
+
+msgid "Enable cloud folder sync"
+msgstr "启用网盘同步"
+
+msgid "Write the sync pack when you save, and watch for updates from other computers."
+msgstr "保存时写入同步包，并监视其他电脑的更新。"
+
+msgid "When off, this computer stops reading and writing the sync folder. Existing files stay."
+msgstr "关闭后，本机不再读写同步文件夹。已有文件会保留。"
+
+msgid "Passwords will not follow to another computer yet"
+msgstr "密码尚不会同步到其他电脑"
+
+msgid "SSH passwords and private keys saved only in {keychain} cannot be synced or exported. Set a vault master password first. It is never written to the sync folder or export file."
+msgstr "仅保存在{keychain}中的 SSH 密码和私钥无法同步或导出。请先设置保险库主密码。主密码绝不会写入同步文件夹或导出文件。"
+
+msgid "Set master password"
+msgstr "设置主密码"
+
+msgid "Not now"
+msgstr "暂时不用"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Last aligned"
+msgstr "上次对齐"
+
+msgid "Times are for display only; they are not used to decide which side wins."
+msgstr "时间仅供显示，不用于判断哪一侧优先。"
+
+msgid "Check now"
+msgstr "立即检查"
+
+msgid "Take a copy with you"
+msgstr "随身带走一份副本"
+
+msgid "Export and import each use one file with connections and vault ciphertext together."
+msgstr "导出与导入各使用一个文件，其中同时包含连接与保险库密文。"
+
+msgid "Export config and passwords…"
+msgstr "导出配置和密码…"
+
+msgid "Import config and passwords…"
+msgstr "导入配置和密码…"
+
+msgid "Vault is locked. Unlock on the Vault tab to view passwords. Ciphertext can still sync and export."
+msgstr "保险库已锁定。请在「保险库」标签页解锁以查看密码。密文仍可同步和导出。"
+
+msgid "Vault uses the legacy format. Unlock once with your master password and it will be rewritten to the new format."
+msgstr "保险库仍为旧格式。用主密码解锁一次后，将自动改写为新格式。"
+
+msgid "Some passwords are still only in {keychain}. They are not in the sync folder or export file."
+msgstr "部分密码仍仅在{keychain}中，不会出现在同步文件夹或导出文件里。"
+
+msgid "Move {keychain} passwords into the vault"
+msgstr "将{keychain}中的密码移入保险库"
+
+msgid "Synced"
+msgstr "会同步"
+
+msgid "Connection settings and vault ciphertext share one file. Terminal fonts and colors sync too. Serial port names and on-disk private key paths may not match on another computer."
+msgstr "连接设置与保险库密文共用一个文件。终端字体和配色也会同步。串口名称和磁盘上的私钥路径在另一台电脑上可能不一致。"
+
+msgid "Stays on this computer"
+msgstr "仅留在本机"
+
+msgid "Window appearance, hotkeys, window position, UI language, local terminal program paths, passwords still only in {keychain}, master password, and this page's folder path."
+msgstr "窗口外观、快捷键、窗口位置、界面语言、本机终端程序路径、仍仅在{keychain}中的密码、主密码，以及本页的文件夹路径。"
+
+msgid "Vault and connections in one file"
+msgstr "保险库与连接在同一文件中"
+
+msgid "There is no separate vault file. Ciphertext lives in the sync pack and in exports under vault:. Other computers need the same master password. New ciphertext uses Argon2id and AES-256-GCM (version 2)."
+msgstr "没有单独的保险库文件。密文位于同步包和导出文件的 vault: 字段中。其他电脑需要相同的主密码。新密文使用 Argon2id 与 AES-256-GCM（版本 2）。"
+
+msgid "Not enabled"
+msgstr "未启用"
+
+msgid "Watching sync folder"
+msgstr "正在监视同步文件夹"
+
+msgid "Waiting for cloud download"
+msgstr "等待云盘下载"
+
+msgid "Sync folder not found"
+msgstr "找不到同步文件夹"
+
+msgid "Conflict — choose a side"
+msgstr "发生冲突 — 请选择一侧"
+
+msgid "Aligned with sync folder"
+msgstr "已与同步文件夹对齐"
+
+msgid "Write failed"
+msgstr "写入失败"
+
+msgid "Select a folder that is already synced by your cloud drive"
+msgstr "请选择已由云盘同步的文件夹"
+
+msgid "Use this folder"
+msgstr "使用此文件夹"
+
+msgid "Choose a dedicated subfolder, not the whole drive."
+msgstr "请选择专用子文件夹，不要选择整个网盘根目录。"
+
+msgid "This folder is Tabby's config directory. Choose another cloud folder."
+msgstr "这是 Tabby 的配置目录。请另选一个云盘文件夹。"
+
+msgid "A dedicated subfolder (for example OneDrive\\Apps\\Tabby-nc) is safer. Only a sync subfolder will be used."
+msgstr "建议使用专用子文件夹（例如 OneDrive\\Apps\\Tabby-nc）。实际只会使用其中的 sync 子文件夹。"
+
+msgid "Incorrect master password"
+msgstr "主密码不正确"
+
+msgid "Move SSH passwords from {keychain} into the vault?"
+msgstr "要将{keychain}中的 SSH 密码移入保险库吗？"
+
+msgid "SSH passwords and private keys still in {keychain} cannot be synced or exported.\nAfter moving them into the vault they travel in the same file as your connections.\nYour master password is never written to disk."
+msgstr "仍留在{keychain}中的 SSH 密码和私钥无法同步或导出。\n移入保险库后，它们会与连接一起保存在同一文件中。\n主密码绝不会写入磁盘。"
+
+msgid "Move into vault"
+msgstr "移入保险库"
+
+msgid "Keychain"
+msgstr "钥匙串"
+
+msgid "system keyring"
+msgstr "系统密钥环"
+
+msgid "Windows Credential Manager"
+msgstr "Windows 凭据管理器"
+
+msgid "Import passwords and keys from official Tabby into this build's vault?"
+msgstr "把官方 Tabby 里的密码和密钥导入这个构建的保险库？"
+
+msgid "Official Tabby use was detected on this computer. Nothing has been written yet."
+msgstr "检测到这台电脑用过官方 Tabby。已检查配置和系统钥匙串，还没有写入。"
+
+msgid "Connections: {count}"
+msgstr "连接：{count} 条"
+
+msgid "SSH passwords in {keychain}: {count}"
+msgstr "{keychain}里的 SSH 密码：{count} 条"
+
+msgid "SSH passwords in {keychain}: could not read"
+msgstr "{keychain}里的 SSH 密码：未能读取"
+
+msgid "Private key passphrases in {keychain}: {count}"
+msgstr "私钥口令：{count} 条"
+
+msgid "Private key passphrases in {keychain}: could not read"
+msgstr "私钥口令：未能读取"
+
+msgid "Importable private key files: {count}"
+msgstr "可导入的私钥内容：{count} 条"
+
+msgid "Vault ciphertext in config: yes"
+msgstr "已有保险库密文：有"
+
+msgid "Vault ciphertext in config: no"
+msgstr "已有保险库密文：没有"
+
+msgid "After import, these passwords and keys go into this build's vault. A second vault file is not created. The master password is never written to the sync folder or an export file."
+msgstr "导入之后，这些密码和密钥进入这个构建的保险库。不会新建第二个保险库文件。主密码不会写入网盘，也不会写入导出文件。"
+
+msgid "A vault already exists in config. Use the same master password to unlock, then add any remaining keychain entries."
+msgstr "当前配置里已经有保险库。不会新设一套主密码。请用原来的主密码解开，再把还在系统钥匙串里的条目加进去。"
+
+msgid "Import into vault"
+msgstr "导入到保险库"
+
+msgid "Don't import"
+msgstr "先不导入"
+
+msgid "The vault now uses stronger encryption. Your master password is unchanged. Official Tabby cannot open this ciphertext."
+msgstr "保险库已改用更强的加密。主密码没有变。官方 Tabby 打不开这份密文。"
+
+msgid "This build already has its own connections or vault, and an official Tabby config was also found in another folder."
+msgstr "这个构建里已经有自己的连接或保险库，同时在另一目录里也发现了官方 Tabby 配置。"
+
+msgid "Automatic import was skipped to avoid overwriting either side. Use Config sync → Cloud folder sync → Import config and passwords… to choose which full file to keep."
+msgstr "为避免覆盖任一侧，已跳过自动导入。请到「配置同步」→「网盘同步」→「导入配置和密码…」自行选择要保留的那一整份文件。"
+
+msgid "Some private key files could not be imported into the vault and were left as file paths."
+msgstr "部分私钥文件无法导入保险库，仍保留为磁盘路径。"
+
+
 #: tabby-settings/src/components/configSyncSettingsTab.component.ts:90
 msgid "Config uploaded"
 msgstr "配置已上传"
@@ -1950,6 +2173,30 @@ msgstr "串口：{description}"
 msgid "Set master passphrase"
 msgstr "设置主密码"
 
+msgid "Master passphrase requirements"
+msgstr "主密码要求"
+
+msgid "Length: at least 12 characters. Longer is better."
+msgstr "长度：至少 12 个字符，越长越好。"
+
+msgid "Complexity: use a mix of uppercase letters, lowercase letters, numbers, and symbols—or a long memorable passphrase of several words."
+msgstr "复杂度：请混合使用大写字母、小写字母、数字和符号，或使用由多个词组成的较长口令短语。"
+
+msgid "Purpose: this passphrase encrypts SSH passwords and private keys in the vault so they can sync or export with your connections."
+msgstr "作用：主密码用于加密保险库里的 SSH 密码和私钥，以便它们能与连接一起同步或导出。"
+
+msgid "It is never written to the cloud sync folder, an export file, or disk as plain text. Only you type it when unlocking."
+msgstr "主密码不会以明文写入网盘同步文件夹、导出文件或磁盘。只有解锁时由你亲自输入。"
+
+msgid "Every computer that should read the same passwords must use this same passphrase. If you forget it, the vault contents cannot be recovered."
+msgstr "需要查看同一批密码的每台电脑都必须使用同一套主密码。忘记后保险库内容无法恢复。"
+
+msgid "Master passphrase must be at least {count} characters."
+msgstr "主密码至少需要 {count} 个字符。"
+
+msgid "For passphrases shorter than 20 characters, use at least three of: lowercase, uppercase, numbers, symbols."
+msgstr "短于 20 个字符时，请至少包含以下三类：小写字母、大写字母、数字、符号。"
+
 #: locale/tmp-html/tabby-settings/src/components/setVaultPassphraseModal.component.html:11
 msgid "Set passphrase"
 msgstr "设置密码"
@@ -2579,3 +2826,12 @@ msgstr "缩小"
 msgctxt "[Dynamic] port forwarding"
 msgid "id.port-forwarding.dynamic"
 msgstr "动态端口转发"
+
+msgid "Could not open folder: {path}"
+msgstr "无法打开文件夹：{path}"
+
+msgid "Could not open folder: {error}"
+msgstr "无法打开文件夹：{error}"
+
+msgid "Could not create sync folder: {error}"
+msgstr "无法创建同步文件夹：{error}"

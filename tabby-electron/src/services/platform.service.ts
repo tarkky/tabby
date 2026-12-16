@@ -18,6 +18,9 @@ const fontManager = require('fontmanager-redux') // eslint-disable-line
 try {
     // eslint-disable-next-line no-var
     var windowsProcessTreeNative = require('@tabby-gang/windows-process-tree/build/Release/windows_process_tree.node')
+} catch { }
+
+try {
     // eslint-disable-next-line no-var
     var wnr = require('windows-native-registry')
 } catch { }
@@ -94,6 +97,9 @@ export class ElectronPlatformService extends PlatformService {
 
     async isProcessRunning (name: string): Promise<boolean> {
         if (this.hostApp.platform === Platform.Windows) {
+            if (!windowsProcessTreeNative) {
+                return false
+            }
             return new Promise<boolean>(resolve => {
                 windowsProcessTreeNative.getProcessList(list => { // eslint-disable-line block-scoped-var
                     resolve(list.some(x => x.name === name))
@@ -105,6 +111,10 @@ export class ElectronPlatformService extends PlatformService {
     }
 
     getWinSCPPath (): string|null {
+        // wnr may be missing if the native module failed to load; never throw during DI/boot
+        if (!wnr) {
+            return null
+        }
         const key = wnr.getRegistryKey(wnr.HK.CR, 'WinSCP.Url\\DefaultIcon')
         if (key?.['']) {
             let detectedPath = key[''].value?.split(',')[0]
@@ -194,8 +204,12 @@ export class ElectronPlatformService extends PlatformService {
         }
     }
 
-    openPath (p: string): void {
-        this.electron.shell.openPath(p)
+    async openPath (p: string): Promise<void> {
+        // Electron returns '' on success and an error message string on failure — must await.
+        const errorMessage = await this.electron.shell.openPath(p)
+        if (errorMessage) {
+            throw new Error(errorMessage)
+        }
     }
 
     getOSRelease (): string {
@@ -363,6 +377,35 @@ export class ElectronPlatformService extends PlatformService {
             return null
         }
         return result.filePaths[0]
+    }
+
+    async pickYamlFile (): Promise<string | null> {
+        const result = await this.electron.dialog.showOpenDialog(
+            this.hostWindow.getWindow(),
+            {
+                buttonLabel: this.translate.instant('Open'),
+                properties: ['openFile'],
+                filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
+            },
+        )
+        if (result.canceled || !result.filePaths.length) {
+            return null
+        }
+        return result.filePaths[0]
+    }
+
+    async saveYamlFile (defaultName: string, _size: number): Promise<string | null> {
+        const result = await this.electron.dialog.showSaveDialog(
+            this.hostWindow.getWindow(),
+            {
+                defaultPath: defaultName,
+                filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
+            },
+        )
+        if (!result.filePath) {
+            return null
+        }
+        return result.filePath
     }
 
     getTheme (): PlatformTheme {
