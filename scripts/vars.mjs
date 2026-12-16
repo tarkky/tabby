@@ -15,12 +15,13 @@ const electronInfo = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../node
 //
 // Constraints (must satisfy ALL):
 // 1) Valid semver — electron-updater crashes on e.g. "1.0.239.ci.25"
-// 2) RPM/DEB: electron-builder turns `-` into `~`. `1.0.239~ci.N` sorts
-//    *older* than official `1.0.239`, so GNOME Software shows Uninstall only.
-//    Bump two patches past the last tag so `1.0.240~ci.N` > `1.0.239`.
-// 3) Monotonic CI id so each Package-Build is newer than the previous.
-//
-// Result: `1.0.240-ci.25` (semver OK) → RPM Version `1.0.240~ci.25`.
+// 2) App version uses prerelease: `1.0.240-ci.N` (semver OK; N monotonic).
+// 3) RPM NEVRA must NOT put the CI id behind `~` in Version. electron-builder
+//    sanitizes `-` → `~`, so `1.0.240-ci.N` becomes Version=`1.0.240~ci.N`.
+//    GNOME Software / PackageKit then often shows Install (not Update) for a
+//    newer local RPM, or Uninstall-only when `~` sorts as older. Fix: ship
+//    RPM Version=`1.0.240` + Release=`N` (fpm --iteration via buildNumber).
+//    See internal/rpm-install-not-update.md.
 function ciBuildId () {
     return process.env.GITHUB_RUN_NUMBER
         ?? process.env.REV
@@ -57,6 +58,22 @@ if (!semver.valid(version)) {
     console.warn(`[vars] version ${version} is not valid semver; forcing 0.0.1-ci fallback`)
     version = `0.0.1-ci.${ciBuildId()}`
 }
+
+/** Numeric CI id for RPM/DEB Release (fpm --iteration). Digits only. */
+export const rpmRelease = String(ciBuildId()).replace(/\D/g, '') || '0'
+
+/**
+ * RPM/DEB Version without prerelease/`~`.
+ * App stays on `version` (e.g. 1.0.240-ci.32); packages use this + rpmRelease.
+ */
+export const rpmVersion = (() => {
+    const parsed = semver.parse(version)
+    if (parsed) {
+        return `${parsed.major}.${parsed.minor}.${parsed.patch}`
+    }
+    const coerced = semver.coerce(version)
+    return coerced ? coerced.version : '0.0.1'
+})()
 
 export const builtinPlugins = [
     'tabby-core',

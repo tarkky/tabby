@@ -7,6 +7,11 @@ const isTag = (process.env.GITHUB_REF || '').startsWith('refs/tags/')
 
 process.env.ARCH = (process.env.ARCH || process.arch) === 'arm' ? 'armv7l' : process.env.ARCH || process.arch
 
+// electron-builder → fpm --iteration (RPM/DEB Release). Prefer digits-only.
+process.env.BUILD_NUMBER = vars.rpmRelease
+
+console.log(`[build-linux] app=${vars.version} rpm=${vars.rpmVersion}-${vars.rpmRelease}`)
+
 builder({
     dir: true,
     linux: ['deb', 'tar.gz', 'rpm', 'pacman', 'appimage'],
@@ -14,8 +19,29 @@ builder({
     arm64: process.env.ARCH === 'arm64',
     config: {
         npmRebuild: false,
+        buildNumber: vars.rpmRelease,
         extraMetadata: {
             version: vars.version,
+        },
+        // Override sanitized Version=`1.0.240~ci.N` with clean Version=`1.0.240`
+        // so Release=`N` drives upgrades (GNOME Software Update, not Install).
+        rpm: {
+            fpm: [
+                '--rpm-rpmbuild-define',
+                '_build_id_links none',
+                '--replaces',
+                'terminus-terminal',
+                '--version',
+                vars.rpmVersion,
+            ],
+        },
+        deb: {
+            fpm: [
+                '--replaces',
+                'terminus-terminal',
+                '--version',
+                vars.rpmVersion,
+            ],
         },
         publish: process.env.KEYGEN_TOKEN ? [
             vars.keygenConfig,

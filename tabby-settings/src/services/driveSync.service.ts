@@ -53,6 +53,10 @@ export class DriveSyncService {
     /** Last write/IO error message for the Status row (cleared on success). */
     lastError: string|null = null
     private conflictPending = false
+    /** True while a native conflict/first-align dialog is open — blocks re-entry. */
+    private conflictDialogOpen = false
+    /** Serialize runCycle so watcher + poll + focus + startMonitoring cannot race. */
+    private cycleChain: Promise<void> = Promise.resolve()
     private watchDebounce: ReturnType<typeof setTimeout>|null = null
     private pollTimer: ReturnType<typeof setInterval>|null = null
     private retryTimer: ReturnType<typeof setTimeout>|null = null
@@ -265,6 +269,10 @@ export class DriveSyncService {
             await this.reseedEmptySyncPack()
             return
         }
+        // Manual check may re-prompt after "Decide later" (in-memory suppress).
+        if (this.conflictPending && !this.conflictDialogOpen) {
+            this.conflictPending = false
+        }
         await this.runCycle()
     }
 
@@ -322,6 +330,17 @@ export class DriveSyncService {
     }
 
     private async runCycle (fromLocalSave = false): Promise<void> {
+        // Chain cycles — concurrent startMonitoring / watcher / poll / focus must not
+        // each open a first-align / conflict dialog for the same folder state.
+        const next = this.cycleChain.then(
+            () => this.runCycleGuarded(fromLocalSave),
+            () => this.runCycleGuarded(fromLocalSave),
+        )
+        this.cycleChain = next.then(() => undefined, () => undefined)
+        return next
+    }
+
+    private async runCycleGuarded (fromLocalSave = false): Promise<void> {
         try {
             await this.runCycleInner(fromLocalSave)
         } catch (err) {
@@ -334,6 +353,11 @@ export class DriveSyncService {
     private async runCycleInner (fromLocalSave = false): Promise<void> {
         if (!this.config.store.cloudDriveSync?.enabled) {
             this.status = 'disabled'
+            return
+        }
+        // Already in conflict (dialog open or Decide later) — do not re-enter.
+        if (this.conflictPending || this.conflictDialogOpen) {
+            this.status = 'conflict'
             return
         }
         const folder = this.config.store.cloudDriveSync.folderPath
@@ -448,6 +472,11 @@ export class DriveSyncService {
     }
 
     private async enterConflict (manifest: SyncManifest|null, remoteYaml: string, cloudCopyYaml: string|null, fromCloud: boolean): Promise<void> {
+        // Atomic under JS single-thread: first caller owns the conflict; others bail.
+        if (this.conflictPending || this.conflictDialogOpen) {
+            this.status = 'conflict'
+            return
+        }
         this.conflictPending = true
         this.status = 'conflict'
         const syncDir = this.getSyncDir()!
@@ -467,10 +496,18 @@ export class DriveSyncService {
         ].filter(Boolean).join('\n')
         await fs.writeFile(path.join(conflictsDir, `${stamp}_note.txt`), note, 'utf8')
 
-        if (cloudCopyYaml) {
-            await this.showConflictDialog(true, manifest)
-        } else {
-            await this.showConflictDialog(false, manifest)
+        if (this.conflictDialogOpen) {
+            return
+        }
+        this.conflictDialogOpen = true
+        try {
+            if (cloudCopyYaml) {
+                await this.showConflictDialog(true, manifest)
+            } else {
+                await this.showConflictDialog(false, manifest)
+            }
+        } finally {
+            this.conflictDialogOpen = false
         }
     }
 
