@@ -31,5 +31,8 @@
     "@ng-bootstrap/ng-bootstrap": "^14",
     "rxjs": "^7",
     "tabby-core": "*"
+  },
+  "dependencies": {
+    "ppk-to-openssh": "^1.3.0"
   }
 }

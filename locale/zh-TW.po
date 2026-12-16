@@ -607,11 +607,20 @@ msgstr "有些私鑰沒有放進保險庫"
 msgid "Those keys stay as file paths for now. Cloud sync will not carry their file contents until they are in the vault."
 msgstr "這些金鑰暫時仍指向本機檔案。在放進保險庫之前，網盤同步不會帶走檔案內容。"
 
-msgid "PuTTY (.ppk) format — Tabby's built-in SSH needs OpenSSH keys. In PuTTYgen: Load the .ppk → Conversions → Export OpenSSH key, then choose that new file in the connection settings."
-msgstr "這是 PuTTY（.ppk）格式。Tabby 內建 SSH 需要 OpenSSH 金鑰。請用 PuTTYgen：載入 .ppk → Conversions → Export OpenSSH key，然後在連線設定裡改選匯出的那個檔案。"
+msgid "Passphrase for PuTTY key ({name})"
+msgstr "PuTTY 金鑰密語（{name}）"
+
+msgid "Encrypted PuTTY key needs a passphrase"
+msgstr "加密的 PuTTY 金鑰需要密語"
+
+msgid "Could not import {names} into the vault without the key passphrase. The file path was left unchanged."
+msgstr "沒有金鑰密語，無法將 {names} 匯入保險庫。檔案路徑維持不變。"
 
 msgid "File missing or not readable on this computer (path may be from another PC, or Dropbox has not downloaded it yet):"
 msgstr "本機找不到或讀不到該檔案（路徑可能來自另一台電腦，或 Dropbox 尚未下載完成）："
+
+msgid "Could not import (unknown format, conversion error, or read error):"
+msgstr "無法匯入（格式無法識別、轉換失敗，或讀取出錯）："
 
 msgid "Could not import (unknown format or read error):"
 msgstr "無法匯入（格式無法識別，或讀取出錯）："

@@ -16,10 +16,20 @@ import {
     HostAppService,
     Platform,
     VAULT_SECRET_TYPE_FILE,
+    PromptModalComponent,
+    NotificationsService,
 } from 'tabby-core'
 import { inventoryKeytar, migrateKeytarToVault } from '../cloudDriveSync/keytarSecrets'
+import {
+    convertPpkToOpenSSH,
+    convertPpkWithPassphraseCandidates,
+    ppkHeaderRequiresPassphrase,
+} from '../cloudDriveSync/ppkToOpenSSH'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { SetVaultPassphraseModalComponent } from '../components/setVaultPassphraseModal.component'
+
+/** Matches tabby-ssh PasswordStorageService vault type for key passphrases. */
+const VAULT_SECRET_TYPE_KEY_PASSPHRASE = 'ssh:key-passphrase'
 
 interface OriginState {
     build?: string
@@ -38,6 +48,7 @@ export class OriginUpgradeService {
         private hostApp: HostAppService,
         private ngbModal: NgbModal,
         private app: AppService,
+        private notifications: NotificationsService,
     ) { }
 
     private originPath (): string {
@@ -324,6 +335,107 @@ export class OriginUpgradeService {
         return true
     }
 
+    private async lookupStoredKeyPassphrase (keyId: string): Promise<string|null> {
+        try {
+            const secret = await this.vault.getSecret(VAULT_SECRET_TYPE_KEY_PASSPHRASE, { hash: keyId })
+            return secret?.value ?? null
+        } catch {
+            return null
+        }
+    }
+
+    /**
+     * At most one passphrase prompt for the whole migration batch.
+     * Returns null if the user cancels or a prompt was already declined.
+     */
+    private async promptPpkPassphraseOnce (
+        display: string,
+        state: { prompted: boolean, declined: boolean, value: string|null },
+    ): Promise<string|null> {
+        if (state.value) {
+            return state.value
+        }
+        if (state.declined || state.prompted) {
+            return null
+        }
+        state.prompted = true
+        const modal = this.ngbModal.open(PromptModalComponent)
+        modal.componentInstance.password = true
+        modal.componentInstance.prompt = this.translate.instant(
+            'Passphrase for PuTTY key ({name})',
+            { name: path.basename(display) },
+        )
+        const result = await modal.result.catch(() => null)
+        const value = result?.value
+        if (!value) {
+            state.declined = true
+            return null
+        }
+        state.value = value
+        return value
+    }
+
+    private async storePrivateKeyInVault (
+        pemOrOpenSSH: Buffer|string,
+        description: string,
+    ): Promise<string> {
+        const fileId = crypto.randomBytes(32).toString('hex')
+        const value = typeof pemOrOpenSSH === 'string'
+            ? Buffer.from(pemOrOpenSSH, 'utf8').toString('base64')
+            : pemOrOpenSSH.toString('base64')
+        await this.vault.addSecret({
+            type: VAULT_SECRET_TYPE_FILE,
+            key: {
+                id: fileId,
+                description,
+            },
+            value,
+        })
+        return `vault://${fileId}`
+    }
+
+    private async convertPuttyKeyForVault (
+        contents: Buffer,
+        keyId: string,
+        display: string,
+        passphraseState: { prompted: boolean, declined: boolean, value: string|null },
+    ): Promise<{ vaultRef: string }|{ skip: 'passphrase'|'error', detail?: string }> {
+        const text = contents.toString('utf8')
+        const stored = await this.lookupStoredKeyPassphrase(keyId)
+
+        // Prefer zero intervention: try empty (and any known stored passphrase) first.
+        let converted = await convertPpkWithPassphraseCandidates(text, ['', stored, passphraseState.value])
+        if (converted.ok) {
+            const vaultRef = await this.storePrivateKeyInVault(converted.privateKey, path.basename(display))
+            return { vaultRef }
+        }
+
+        const needsPassphrase =
+            converted.reason === 'passphrase_required' ||
+            converted.reason === 'wrong_passphrase' ||
+            ppkHeaderRequiresPassphrase(contents)
+
+        if (!needsPassphrase) {
+            return { skip: 'error', detail: converted.message }
+        }
+
+        const prompted = await this.promptPpkPassphraseOnce(display, passphraseState)
+        if (!prompted) {
+            return { skip: 'passphrase' }
+        }
+
+        converted = await convertPpkToOpenSSH(text, prompted)
+        if (converted.ok) {
+            const vaultRef = await this.storePrivateKeyInVault(converted.privateKey, path.basename(display))
+            return { vaultRef }
+        }
+
+        if (converted.reason === 'passphrase_required' || converted.reason === 'wrong_passphrase') {
+            return { skip: 'passphrase' }
+        }
+        return { skip: 'error', detail: converted.message }
+    }
+
     private async migratePrivateKeyFilesToVault (profiles: any[]): Promise<void> {
         if (!this.vault.isEnabled()) {
             return
@@ -331,13 +443,14 @@ export class OriginUpgradeService {
         // fsPath -> vault:// id after a successful import (dedupe across profiles)
         const imported = new Map<string, string>()
         const skippedMissing: string[] = []
-        const skippedPutty: string[] = []
         const skippedOther: string[] = []
+        const skippedPassphrase: string[] = []
         const noteSkip = (list: string[], label: string) => {
             if (!list.includes(label)) {
                 list.push(label)
             }
         }
+        const passphraseState = { prompted: false, declined: false, value: null as string|null }
 
         for (const profile of profiles) {
             if (profile.type !== 'ssh' || !Array.isArray(profile.options?.privateKeys)) {
@@ -374,8 +487,22 @@ export class OriginUpgradeService {
                     }
                     const contents = await fs.readFile(fsPath)
                     if (this.isPuttyPrivateKey(contents, fsPath)) {
-                        // russh (built-in SSH) expects OpenSSH/PEM; keep disk path and explain.
-                        noteSkip(skippedPutty, display)
+                        const converted = await this.convertPuttyKeyForVault(
+                            contents,
+                            id,
+                            display,
+                            passphraseState,
+                        )
+                        if ('vaultRef' in converted) {
+                            imported.set(fsPath, converted.vaultRef)
+                            next.push(converted.vaultRef)
+                            continue
+                        }
+                        if (converted.skip === 'passphrase') {
+                            noteSkip(skippedPassphrase, display)
+                        } else {
+                            noteSkip(skippedOther, display)
+                        }
                         next.push(id)
                         continue
                     }
@@ -384,16 +511,7 @@ export class OriginUpgradeService {
                         next.push(id)
                         continue
                     }
-                    const fileId = crypto.randomBytes(32).toString('hex')
-                    await this.vault.addSecret({
-                        type: VAULT_SECRET_TYPE_FILE,
-                        key: {
-                            id: fileId,
-                            description: path.basename(fsPath),
-                        },
-                        value: contents.toString('base64'),
-                    })
-                    const vaultRef = `vault://${fileId}`
+                    const vaultRef = await this.storePrivateKeyInVault(contents, path.basename(fsPath))
                     imported.set(fsPath, vaultRef)
                     next.push(vaultRef)
                 } catch {
@@ -404,18 +522,22 @@ export class OriginUpgradeService {
             profile.options.privateKeys = next
         }
 
-        if (skippedMissing.length || skippedPutty.length || skippedOther.length) {
+        if (skippedPassphrase.length) {
+            const names = skippedPassphrase.map(p => path.basename(p)).join(', ')
+            this.notifications.error(
+                this.translate.instant('Encrypted PuTTY key needs a passphrase'),
+                this.translate.instant(
+                    'Could not import {names} into the vault without the key passphrase. The file path was left unchanged.',
+                    { names },
+                ),
+            )
+        }
+
+        if (skippedMissing.length || skippedOther.length) {
             const lines: string[] = [
                 this.translate.instant('Those keys stay as file paths for now. Cloud sync will not carry their file contents until they are in the vault.'),
                 '',
             ]
-            if (skippedPutty.length) {
-                lines.push(this.translate.instant('PuTTY (.ppk) format — Tabby\'s built-in SSH needs OpenSSH keys. In PuTTYgen: Load the .ppk → Conversions → Export OpenSSH key, then choose that new file in the connection settings.'))
-                for (const p of skippedPutty) {
-                    lines.push(`  • ${p}`)
-                }
-                lines.push('')
-            }
             if (skippedMissing.length) {
                 lines.push(this.translate.instant('File missing or not readable on this computer (path may be from another PC, or Dropbox has not downloaded it yet):'))
                 for (const p of skippedMissing) {
@@ -424,7 +546,7 @@ export class OriginUpgradeService {
                 lines.push('')
             }
             if (skippedOther.length) {
-                lines.push(this.translate.instant('Could not import (unknown format or read error):'))
+                lines.push(this.translate.instant('Could not import (unknown format, conversion error, or read error):'))
                 for (const p of skippedOther) {
                     lines.push(`  • ${p}`)
                 }
