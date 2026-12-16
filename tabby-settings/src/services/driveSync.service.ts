@@ -84,7 +84,7 @@ export class DriveSyncService {
         this.ensureDeviceNameDefault()
         await this.loadDeviceState()
         if (this.config.store.cloudDriveSync?.enabled) {
-            this.startMonitoring()
+            await this.startMonitoring()
         } else {
             this.status = 'disabled'
         }
@@ -128,6 +128,15 @@ export class DriveSyncService {
         await fs.mkdir(path.dirname(file), { recursive: true })
         if (fsSync.existsSync(file)) {
             this.deviceState = JSON.parse(await fs.readFile(file, 'utf8'))
+        } else {
+            // File deleted while the app was running — drop in-memory baseline.
+            this.deviceState = {
+                deviceId: this.deviceState.deviceId || '',
+                deviceName: this.deviceState.deviceName || '',
+                baseRevision: null,
+                baseHash: null,
+                syncedFolderPath: null,
+            }
         }
         if (!this.deviceState.deviceId) {
             this.deviceState.deviceId = crypto.randomUUID()
@@ -170,16 +179,18 @@ export class DriveSyncService {
         this.config.store.cloudDriveSync.enabled = enabled
         await this.config.save()
         if (enabled) {
-            this.startMonitoring()
+            await this.loadDeviceState()
+            await this.startMonitoring()
         } else {
             this.stopMonitoring()
             this.status = 'disabled'
         }
     }
 
-    startMonitoring (): void {
+    async startMonitoring (): Promise<void> {
         this.stopMonitoring()
         if (!this.config.store.cloudDriveSync.enabled) {
+            this.status = 'disabled'
             return
         }
         const syncDir = this.getSyncDir()
@@ -187,6 +198,7 @@ export class DriveSyncService {
             this.status = 'disabled'
             return
         }
+        // Transient: runCycle always replaces this with aligned / waiting / failed.
         this.status = 'watching'
         try {
             this.watcher = fsSync.watch(syncDir, { persistent: true }, () => {
@@ -195,8 +207,10 @@ export class DriveSyncService {
         } catch {
             // folder may not exist yet
         }
-        this.pollTimer = setInterval(() => this.zone.run(() => this.runCycle()), 20000)
-        this.runCycle()
+        this.pollTimer = setInterval(() => this.zone.run(() => {
+            void this.runCycle()
+        }), 20000)
+        await this.runCycle()
     }
 
     stopMonitoring (): void {
@@ -222,8 +236,36 @@ export class DriveSyncService {
         }
     }
 
-    checkNow (): Promise<void> {
-        return this.runCycle()
+    /**
+     * Manual / enable path: reload disk baseline, and if sync/ has no pack,
+     * always seed — never leave Status stuck on "watching".
+     */
+    async checkNow (): Promise<void> {
+        await this.loadDeviceState()
+        if (!this.config.store.cloudDriveSync?.enabled) {
+            this.status = 'disabled'
+            return
+        }
+        const folder = this.config.store.cloudDriveSync.folderPath
+        if (!folder || !fsSync.existsSync(folder)) {
+            this.status = 'folder_missing'
+            this.lastError = folder ? `Missing folder: ${folder}` : 'No folder selected'
+            return
+        }
+        const syncDir = this.getSyncDir()!
+        try {
+            await fs.mkdir(syncDir, { recursive: true })
+        } catch (err) {
+            this.status = 'write_failed'
+            this.lastError = err instanceof Error ? err.message : String(err)
+            console.error('[cloud-drive-sync] mkdir sync/ failed', err)
+            return
+        }
+        if (this.syncPackAbsent(syncDir)) {
+            await this.reseedEmptySyncPack()
+            return
+        }
+        await this.runCycle()
     }
 
     /** True when the cloud sync/ directory has no pack files at all. */
@@ -260,7 +302,9 @@ export class DriveSyncService {
     }
 
     private localBody (): Record<string, any> {
-        return buildSyncBody(this.config.store)
+        // ConfigProxy getters are not reliably walked by deepClone — stringify first.
+        const plain = JSON.parse(JSON.stringify(this.config.store))
+        return buildSyncBody(plain)
     }
 
     private localHash (): string {
@@ -275,7 +319,17 @@ export class DriveSyncService {
     }
 
     private async runCycle (fromLocalSave = false): Promise<void> {
-        if (!this.config.store.cloudDriveSync.enabled) {
+        try {
+            await this.runCycleInner(fromLocalSave)
+        } catch (err) {
+            this.lastError = err instanceof Error ? err.message : String(err)
+            console.error('[cloud-drive-sync] runCycle failed', err)
+            this.status = 'write_failed'
+        }
+    }
+
+    private async runCycleInner (fromLocalSave = false): Promise<void> {
+        if (!this.config.store.cloudDriveSync?.enabled) {
             this.status = 'disabled'
             return
         }
@@ -298,9 +352,8 @@ export class DriveSyncService {
         if (!fsSync.existsSync(manifestPath)) {
             // Seed when: (1) first sync, (2) folder changed (baseline cleared), or
             // (3) pack files are completely absent but device.json still has a
-            // stale baseRevision — otherwise Check now sits on waiting_download
-            // forever and sync/ stays empty. If Insync is mid-download of another
-            // PC's pack, a brief empty window can reseed; conflict UI covers that.
+            // stale baseRevision — otherwise Status sticks on "watching" / waiting
+            // and sync/ stays empty.
             if (this.deviceState.baseRevision === null || this.syncPackAbsent(syncDir)) {
                 await this.reseedEmptySyncPack()
                 return

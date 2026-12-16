@@ -280,6 +280,17 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
 
     async checkNow (): Promise<void> {
         await this.driveSync.checkNow()
+        const label = this.statusLabel(this.driveSync.status)
+        if (this.driveSync.status === 'write_failed' || this.driveSync.status === 'folder_missing') {
+            this.notifications.error(
+                label,
+                this.driveSync.lastError ?? this.translate.instant('Could not write the sync pack.'),
+            )
+        } else if (this.driveSync.status === 'aligned') {
+            this.notifications.notice(label)
+        } else {
+            this.notifications.info(label, this.driveSync.lastError ?? undefined)
+        }
     }
 
     onDeviceNameChange (): void {
