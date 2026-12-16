@@ -11,7 +11,19 @@ const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 const electronInfo = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../node_modules/electron/package.json')))
 
 // Forks on GitHub often have no tags; `git describe --tags` then fails and
-// breaks yarn postinstall (install-deps). Fall back to a nightly version.
+// breaks yarn postinstall (install-deps). Fall back to a CI-friendly version.
+//
+// IMPORTANT for RPM/DEB (electron-builder fpm): hyphens become `~` in the
+// package Version. RPM treats `1.0.239~nightly.0` as *older* than `1.0.239`,
+// so GNOME Software / PackageKit only offer "Uninstall" (not Update) when
+// opening a local .rpm that is same-or-older than the installed NEVRA.
+// Use dots + a monotonic build id so each CI package sorts newer.
+function ciBuildId () {
+    return process.env.GITHUB_RUN_NUMBER
+        ?? process.env.REV
+        ?? childProcess.execSync('git rev-list --count HEAD', { encoding: 'utf-8' }).trim()
+}
+
 export let version
 try {
     version = childProcess.execSync('git describe --tags', { encoding: 'utf-8' })
@@ -19,11 +31,13 @@ try {
     version = version.replace('-', '-c')
 
     if (version.includes('-c')) {
-        version = semver.inc(version, 'prepatch').replace('-0', `-nightly.${process.env.REV ?? 0}`)
+        // e.g. 1.0.238-c68-g… → 1.0.239-0 → 1.0.239.ci.24 (no hyphens)
+        const bumped = semver.inc(version, 'prepatch') // 1.0.239-0
+        const base = bumped.split('-')[0]
+        version = `${base}.ci.${ciBuildId()}`
     }
 } catch {
-    const rev = process.env.REV ?? childProcess.execSync('git rev-parse --short HEAD', { encoding: 'utf-8' }).trim()
-    version = `0.0.0-nightly.${rev}`
+    version = `0.0.0.ci.${ciBuildId()}`
     console.warn(`[vars] git describe --tags failed; using fallback version ${version}`)
 }
 
