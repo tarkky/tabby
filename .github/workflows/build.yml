@@ -8,6 +8,13 @@ on:
         description: 'Why are you running this build? (optional note)'
         required: false
         default: 'manual package build'
+
+# One Package-Build at a time per branch (push + PR share the same group).
+# Avoids stacking Lint/Linux/macOS/Windows matrices that exhaust hosted runners.
+concurrency:
+  group: package-build-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   Lint:
     runs-on: ubuntu-24.04
