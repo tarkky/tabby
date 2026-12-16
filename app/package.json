@@ -2,7 +2,14 @@
   "name": "tabby",
   "description": "A terminal for a modern age",
   "private": true,
-  "repository": "https://github.com/Eugeny/tabby",
+  "homepage": "https://github.com/tarkky/tabby/tree/feature/cloud-drive-sync",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tarkky/tabby.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tarkky/tabby/issues"
+  },
   "author": {
     "name": "Tabby Developers",
     "email": "e@ajenti.org"

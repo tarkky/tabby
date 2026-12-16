@@ -13,15 +13,30 @@ const electronInfo = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../node
 // Forks on GitHub often have no tags; `git describe --tags` then fails and
 // breaks yarn postinstall (install-deps). Fall back to a CI-friendly version.
 //
-// IMPORTANT for RPM/DEB (electron-builder fpm): hyphens become `~` in the
-// package Version. RPM treats `1.0.239~nightly.0` as *older* than `1.0.239`,
-// so GNOME Software / PackageKit only offer "Uninstall" (not Update) when
-// opening a local .rpm that is same-or-older than the installed NEVRA.
-// Use dots + a monotonic build id so each CI package sorts newer.
+// Constraints (must satisfy ALL):
+// 1) Valid semver — electron-updater crashes on e.g. "1.0.239.ci.25"
+// 2) RPM/DEB: electron-builder turns `-` into `~`. `1.0.239~ci.N` sorts
+//    *older* than official `1.0.239`, so GNOME Software shows Uninstall only.
+//    Bump two patches past the last tag so `1.0.240~ci.N` > `1.0.239`.
+// 3) Monotonic CI id so each Package-Build is newer than the previous.
+//
+// Result: `1.0.240-ci.25` (semver OK) → RPM Version `1.0.240~ci.25`.
 function ciBuildId () {
     return process.env.GITHUB_RUN_NUMBER
         ?? process.env.REV
         ?? childProcess.execSync('git rev-list --count HEAD', { encoding: 'utf-8' }).trim()
+}
+
+function forkCiVersionFromDescribe (describeVersion) {
+    // describeVersion like "1.0.238-c68-g…" or "1.0.238"
+    const lastRelease = semver.coerce(describeVersion)?.version
+    if (!lastRelease) {
+        return `0.0.1-ci.${ciBuildId()}`
+    }
+    // last tag 1.0.238 → 1.0.239 (next upstream) → 1.0.240 (fork CI base)
+    const nextUpstream = semver.inc(lastRelease, 'patch')
+    const forkBase = semver.inc(nextUpstream, 'patch')
+    return `${forkBase}-ci.${ciBuildId()}`
 }
 
 export let version
@@ -31,14 +46,16 @@ try {
     version = version.replace('-', '-c')
 
     if (version.includes('-c')) {
-        // e.g. 1.0.238-c68-g… → 1.0.239-0 → 1.0.239.ci.24 (no hyphens)
-        const bumped = semver.inc(version, 'prepatch') // 1.0.239-0
-        const base = bumped.split('-')[0]
-        version = `${base}.ci.${ciBuildId()}`
+        version = forkCiVersionFromDescribe(version)
     }
 } catch {
-    version = `0.0.0.ci.${ciBuildId()}`
+    version = `0.0.1-ci.${ciBuildId()}`
     console.warn(`[vars] git describe --tags failed; using fallback version ${version}`)
+}
+
+if (!semver.valid(version)) {
+    console.warn(`[vars] version ${version} is not valid semver; forcing 0.0.1-ci fallback`)
+    version = `0.0.1-ci.${ciBuildId()}`
 }
 
 export const builtinPlugins = [
