@@ -4,7 +4,6 @@ import { HotkeySettingsTabComponent } from './components/hotkeySettingsTab.compo
 import { WindowSettingsTabComponent } from './components/windowSettingsTab.component'
 import { VaultSettingsTabComponent } from './components/vaultSettingsTab.component'
 import { ConfigSyncSettingsTabComponent } from './components/configSyncSettingsTab.component'
-import { CloudDriveSyncSettingsTabComponent } from './components/cloudDriveSyncSettingsTab.component'
 import { ProfilesSettingsTabComponent } from './components/profilesSettingsTab.component'
 import { TranslateService } from 'tabby-core'
 
@@ -77,20 +76,5 @@ export class ConfigSyncSettingsTabProvider extends SettingsTabProvider {
 
     getComponentType (): any {
         return ConfigSyncSettingsTabComponent
-    }
-}
-
-
-/** @hidden */
-@Injectable()
-export class CloudDriveSyncSettingsTabProvider extends SettingsTabProvider {
-    id = 'cloud-drive-sync'
-    icon = 'folder'
-    title = this.translate.instant('Cloud folder sync')
-
-    constructor (private translate: TranslateService) { super() }
-
-    getComponentType (): any {
-        return CloudDriveSyncSettingsTabComponent
     }
 }

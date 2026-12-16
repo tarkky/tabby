@@ -235,13 +235,13 @@ export class OriginUpgradeService {
 
     private async runImport (scan: Awaited<ReturnType<typeof this.scanOfficialSignals>>): Promise<boolean> {
         // Both sides already have connection/vault data: do not silently merge.
-        // Leave unanswered so the next launch can ask again; Cloud Folder Sync page
+        // Leave unanswered so the next launch can ask again; Config sync → Cloud folder sync
         // can still do a full YAML import with the three-button conflict UI.
         if (scan.externalConfig && scan.currentHasOwnData) {
             await this.platform.showMessageBox({
                 type: 'warning',
                 message: this.translate.instant('This build already has its own connections or vault, and an official Tabby config was also found in another folder.'),
-                detail: this.translate.instant('Automatic import was skipped to avoid overwriting either side. Use Cloud Folder Sync → Import config and passwords… to choose which full file to keep.'),
+                detail: this.translate.instant('Automatic import was skipped to avoid overwriting either side. Use Config sync → Cloud folder sync → Import config and passwords… to choose which full file to keep.'),
                 buttons: [this.translate.instant('OK')],
             })
             return false

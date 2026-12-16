@@ -140,4 +140,9 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     (ngModelChange)='config.save()',
                 )
 
+    li(ngbNavItem)
+        a(ngbNavLink, translate) Cloud folder sync
+        ng-template(ngbNavContent)
+            cloud-drive-sync-settings-tab
+
 div([ngbNavOutlet]='nav')

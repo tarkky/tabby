@@ -598,8 +598,8 @@ msgstr "保險庫已改用更強的加密。主密碼沒有變。官方 Tabby �
 msgid "This build already has its own connections or vault, and an official Tabby config was also found in another folder."
 msgstr "這個建置裡已經有自己的連線或保險庫，同時在另一目錄也發現了官方 Tabby 設定。"
 
-msgid "Automatic import was skipped to avoid overwriting either side. Use Cloud Folder Sync → Import config and passwords… to choose which full file to keep."
-msgstr "為避免覆蓋任一側，已跳過自動匯入。請到「網盤同步」→「匯入設定和密碼…」自行選擇要保留的那一整份檔案。"
+msgid "Automatic import was skipped to avoid overwriting either side. Use Config sync → Cloud folder sync → Import config and passwords… to choose which full file to keep."
+msgstr "為避免覆蓋任一側，已跳過自動匯入。請到「設定同步」→「網盤同步」→「匯入設定和密碼…」自行選擇要保留的那一整份檔案。"
 
 msgid "Some private key files could not be imported into the vault and were left as file paths."
 msgstr "部分私鑰檔無法匯入保險庫，仍保留為磁碟路徑。"

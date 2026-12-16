@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import { Component, HostBinding } from '@angular/core'
+import { Component } from '@angular/core'
 import { spawn } from 'child_process'
 import * as fs from 'fs/promises'
 import * as fsSync from 'fs'
@@ -27,7 +27,6 @@ import { inventoryKeytar, keytarHasMigratableSecrets, migrateKeytarToVault } fro
 export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
     folderWarning: string|null = null
     keytarInventoryPending = false
-    @HostBinding('class.content-box') true
 
     constructor (
         public config: ConfigService,
