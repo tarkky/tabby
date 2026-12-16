@@ -1,4 +1,5 @@
 import { promises as fs } from 'fs'
+import { fileURLToPath, pathToFileURL } from 'url'
 import { Injectable } from '@angular/core'
 import { FileProvider } from 'tabby-core'
 import { ElectronService } from '../services/electron.service'
@@ -27,12 +28,12 @@ export class ElectronFileProvider extends FileProvider {
             throw new Error('canceled')
         }
 
-        return `file://${result.filePaths[0]}`
+        return pathToFileURL(result.filePaths[0]).href
     }
 
     async retrieveFile (key: string): Promise<Buffer> {
-        if (key.startsWith('file://')) {
-            key = key.substring('file://'.length)
+        if (key.startsWith('file:')) {
+            key = fileURLToPath(key)
         } else if (key.includes('://')) {
             throw new Error('Incorrect type')
         }

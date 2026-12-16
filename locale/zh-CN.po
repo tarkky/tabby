@@ -601,8 +601,20 @@ msgstr "这个构建里已经有自己的连接或保险库，同时在另一目
 msgid "Automatic import was skipped to avoid overwriting either side. Use Config sync → Cloud folder sync → Import config and passwords… to choose which full file to keep."
 msgstr "为避免覆盖任一侧，已跳过自动导入。请到「配置同步」→「网盘同步」→「导入配置和密码…」自行选择要保留的那一整份文件。"
 
-msgid "Some private key files could not be imported into the vault and were left as file paths."
-msgstr "部分私钥文件无法导入保险库，仍保留为磁盘路径。"
+msgid "Some private keys were not copied into the vault"
+msgstr "有些私钥没有放进保险库"
+
+msgid "Those keys stay as file paths for now. Cloud sync will not carry their file contents until they are in the vault."
+msgstr "这些密钥暂时仍指向本机文件。在放进保险库之前，网盘同步不会带走文件内容。"
+
+msgid "PuTTY (.ppk) format — Tabby's built-in SSH needs OpenSSH keys. In PuTTYgen: Load the .ppk → Conversions → Export OpenSSH key, then choose that new file in the connection settings."
+msgstr "这是 PuTTY（.ppk）格式。Tabby 内置 SSH 需要 OpenSSH 密钥。请用 PuTTYgen：加载 .ppk → Conversions → Export OpenSSH key，然后在连接设置里改选导出的那个文件。"
+
+msgid "File missing or not readable on this computer (path may be from another PC, or Dropbox has not downloaded it yet):"
+msgstr "本机找不到或读不到该文件（路径可能来自另一台电脑，或 Dropbox 尚未下载完成）："
+
+msgid "Could not import (unknown format or read error):"
+msgstr "无法导入（格式无法识别，或读取出错）："
 
 
 #: tabby-settings/src/components/configSyncSettingsTab.component.ts:90

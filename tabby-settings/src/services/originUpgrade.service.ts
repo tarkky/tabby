@@ -3,6 +3,7 @@ import * as fsSync from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import * as crypto from 'crypto'
+import { fileURLToPath } from 'url'
 import * as yaml from 'js-yaml'
 import { Injectable } from '@angular/core'
 import { firstValueFrom } from 'rxjs'
@@ -160,8 +161,44 @@ export class OriginUpgradeService {
         return null
     }
 
+    /**
+     * Profiles often store keys as `file:///path` (Electron FileProvider).
+     * Migration must resolve that to a real filesystem path before existsSync/readFile.
+     */
+    private resolvePrivateKeyFsPath (raw: string): string|null {
+        if (!raw || raw.startsWith('vault://')) {
+            return null
+        }
+        try {
+            if (raw.startsWith('file:')) {
+                return fileURLToPath(raw)
+            }
+        } catch {
+            // fall through — may be a malformed file: URL
+        }
+        // Electron historically stripped only the "file://" prefix (breaks some URLs).
+        if (raw.startsWith('file://')) {
+            return raw.substring('file://'.length)
+        }
+        return raw
+    }
+
+    private isPuttyPrivateKey (contents: Buffer, fsPath: string): boolean {
+        const head = contents.subarray(0, 80).toString('utf8')
+        if (head.startsWith('PuTTY-User-Key-File-')) {
+            return true
+        }
+        return fsPath.toLowerCase().endsWith('.ppk') && !/BEGIN [\w ]*PRIVATE KEY/.test(head)
+    }
+
+    private isOpenSSHOrPemPrivateKey (contents: Buffer): boolean {
+        const head = contents.subarray(0, 200).toString('utf8')
+        return /BEGIN [\w ]*PRIVATE KEY/.test(head) || head.includes('BEGIN OPENSSH PRIVATE KEY')
+    }
+
     private countReadablePrivateKeyFiles (profiles: any[]): number {
         let count = 0
+        const seen = new Set<string>()
         for (const profile of profiles) {
             if (profile.type !== 'ssh') {
                 continue
@@ -172,7 +209,12 @@ export class OriginUpgradeService {
                     continue
                 }
                 try {
-                    if (fsSync.existsSync(id) && fsSync.statSync(id).isFile()) {
+                    const fsPath = this.resolvePrivateKeyFsPath(id)
+                    if (!fsPath || seen.has(fsPath)) {
+                        continue
+                    }
+                    seen.add(fsPath)
+                    if (fsSync.existsSync(fsPath) && fsSync.statSync(fsPath).isFile()) {
                         count++
                     }
                 } catch {
@@ -286,8 +328,17 @@ export class OriginUpgradeService {
         if (!this.vault.isEnabled()) {
             return
         }
-        let changed = false
-        const skipped: string[] = []
+        // fsPath -> vault:// id after a successful import (dedupe across profiles)
+        const imported = new Map<string, string>()
+        const skippedMissing: string[] = []
+        const skippedPutty: string[] = []
+        const skippedOther: string[] = []
+        const noteSkip = (list: string[], label: string) => {
+            if (!list.includes(label)) {
+                list.push(label)
+            }
+        }
+
         for (const profile of profiles) {
             if (profile.type !== 'ssh' || !Array.isArray(profile.options?.privateKeys)) {
                 continue
@@ -302,41 +353,88 @@ export class OriginUpgradeService {
                     next.push(id)
                     continue
                 }
+
+                const fsPath = this.resolvePrivateKeyFsPath(id)
+                const display = fsPath ?? id
+                if (!fsPath) {
+                    noteSkip(skippedOther, display)
+                    next.push(id)
+                    continue
+                }
+                if (imported.has(fsPath)) {
+                    next.push(imported.get(fsPath)!)
+                    continue
+                }
+
                 try {
-                    if (!fsSync.existsSync(id) || !fsSync.statSync(id).isFile()) {
-                        skipped.push(id)
+                    if (!fsSync.existsSync(fsPath) || !fsSync.statSync(fsPath).isFile()) {
+                        noteSkip(skippedMissing, display)
                         next.push(id)
                         continue
                     }
-                    const contents = await fs.readFile(id)
+                    const contents = await fs.readFile(fsPath)
+                    if (this.isPuttyPrivateKey(contents, fsPath)) {
+                        // russh (built-in SSH) expects OpenSSH/PEM; keep disk path and explain.
+                        noteSkip(skippedPutty, display)
+                        next.push(id)
+                        continue
+                    }
+                    if (!this.isOpenSSHOrPemPrivateKey(contents)) {
+                        noteSkip(skippedOther, display)
+                        next.push(id)
+                        continue
+                    }
                     const fileId = crypto.randomBytes(32).toString('hex')
                     await this.vault.addSecret({
                         type: VAULT_SECRET_TYPE_FILE,
                         key: {
                             id: fileId,
-                            description: path.basename(id),
+                            description: path.basename(fsPath),
                         },
                         value: contents.toString('base64'),
                     })
-                    next.push(`vault://${fileId}`)
-                    changed = true
+                    const vaultRef = `vault://${fileId}`
+                    imported.set(fsPath, vaultRef)
+                    next.push(vaultRef)
                 } catch {
-                    skipped.push(id)
+                    noteSkip(skippedOther, display)
                     next.push(id)
                 }
             }
             profile.options.privateKeys = next
         }
-        if (skipped.length) {
+
+        if (skippedMissing.length || skippedPutty.length || skippedOther.length) {
+            const lines: string[] = [
+                this.translate.instant('Those keys stay as file paths for now. Cloud sync will not carry their file contents until they are in the vault.'),
+                '',
+            ]
+            if (skippedPutty.length) {
+                lines.push(this.translate.instant('PuTTY (.ppk) format — Tabby\'s built-in SSH needs OpenSSH keys. In PuTTYgen: Load the .ppk → Conversions → Export OpenSSH key, then choose that new file in the connection settings.'))
+                for (const p of skippedPutty) {
+                    lines.push(`  • ${p}`)
+                }
+                lines.push('')
+            }
+            if (skippedMissing.length) {
+                lines.push(this.translate.instant('File missing or not readable on this computer (path may be from another PC, or Dropbox has not downloaded it yet):'))
+                for (const p of skippedMissing) {
+                    lines.push(`  • ${p}`)
+                }
+                lines.push('')
+            }
+            if (skippedOther.length) {
+                lines.push(this.translate.instant('Could not import (unknown format or read error):'))
+                for (const p of skippedOther) {
+                    lines.push(`  • ${p}`)
+                }
+            }
             await this.platform.showMessageBox({
                 type: 'warning',
-                message: this.translate.instant('Some private key files could not be imported into the vault and were left as file paths.'),
-                detail: skipped.join('\n'),
+                message: this.translate.instant('Some private keys were not copied into the vault'),
+                detail: lines.join('\n').trim(),
                 buttons: [this.translate.instant('OK')],
             })
-        }
-        if (changed) {
-            // profiles mutated in place; caller saves config
         }
     }
 
