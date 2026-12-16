@@ -607,7 +607,7 @@ export class DriveSyncService {
 
     /** @returns true if a file was written; false if the user canceled the dialog. */
     async exportToFile (): Promise<boolean> {
-        let yamlText: string
+        let yamlText = ''
         try {
             yamlText = serializeSyncBody(this.localBody())
         } catch (err) {
