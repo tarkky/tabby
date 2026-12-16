@@ -29,6 +29,8 @@ interface DeviceState {
     deviceName: string
     baseRevision: number|null
     baseHash: string|null
+    /** Last folderPath this baseline applies to; changing folder reseeds an empty sync/. */
+    syncedFolderPath?: string|null
 }
 
 interface SyncManifest {
@@ -129,7 +131,33 @@ export class DriveSyncService {
             this.deviceState.deviceId = crypto.randomUUID()
         }
         this.deviceState.deviceName = this.config.store.cloudDriveSync.deviceName || os.hostname()
+        this.reconcileFolderBaseline()
         await this.persistDeviceState()
+    }
+
+    /**
+     * If the user picks a different sync root, clear the revision baseline so an
+     * empty sync/ gets seeded (write) instead of waiting forever for a download.
+     */
+    private reconcileFolderBaseline (): void {
+        const folder = this.config.store.cloudDriveSync?.folderPath ?? null
+        const prev = this.deviceState.syncedFolderPath ?? null
+        if (folder && prev && path.resolve(folder) !== path.resolve(prev)) {
+            this.deviceState.baseRevision = null
+            this.deviceState.baseHash = null
+        }
+        if (folder) {
+            this.deviceState.syncedFolderPath = folder
+        }
+    }
+
+    /** Call after the settings UI changes folderPath. */
+    async onFolderPathChanged (): Promise<void> {
+        this.reconcileFolderBaseline()
+        await this.persistDeviceState()
+        if (this.config.store.cloudDriveSync.enabled) {
+            await this.runCycle()
+        }
     }
 
     private async persistDeviceState (): Promise<void> {
@@ -250,6 +278,10 @@ export class DriveSyncService {
         const statePath = path.join(syncDir, 'state.v1.yaml')
 
         if (!fsSync.existsSync(manifestPath)) {
+            // No pack yet: seed if we have no baseline (first enable, or folder
+            // change cleared it via reconcileFolderBaseline). If we already synced
+            // this folder and files are only missing because Insync has not pulled
+            // yet, wait for download instead of overwriting the other PC.
             if (this.deviceState.baseRevision === null) {
                 await this.writeSyncPackage(1, null)
                 this.status = 'aligned'

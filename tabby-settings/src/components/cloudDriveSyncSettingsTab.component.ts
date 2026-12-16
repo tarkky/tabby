@@ -114,6 +114,7 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
             this.folderWarning = this.translate.instant('A dedicated subfolder (for example OneDrive\\Apps\\Tabby-nc) is safer. Only a sync subfolder will be used.')
         }
         await this.config.save()
+        await this.driveSync.onFolderPathChanged()
     }
 
     async openInFileManager (): Promise<void> {
