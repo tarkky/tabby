@@ -58,6 +58,7 @@
                 span(translate) Last aligned
                 |  {{ driveSync.lastAlignedDisplay }}
             .mt-1(translate) Times are for display only; they are not used to decide which side wins.
+            .mt-1.text-danger(*ngIf='driveSync.lastError') {{ driveSync.lastError }}
     button.btn.btn-secondary(
         (click)='checkNow()',
         [disabled]='!config.store.cloudDriveSync.enabled',

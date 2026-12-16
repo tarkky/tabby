@@ -50,6 +50,8 @@ interface SyncManifest {
 export class DriveSyncService {
     status: DriveSyncStatus = 'disabled'
     lastAlignedDisplay: string|null = null
+    /** Last write/IO error message for the Status row (cleared on success). */
+    lastError: string|null = null
     private conflictPending = false
     private watchDebounce: ReturnType<typeof setTimeout>|null = null
     private pollTimer: ReturnType<typeof setInterval>|null = null
@@ -224,6 +226,22 @@ export class DriveSyncService {
         return this.runCycle()
     }
 
+    /** True when the cloud sync/ directory has no pack files at all. */
+    private syncPackAbsent (syncDir: string): boolean {
+        return !fsSync.existsSync(path.join(syncDir, 'manifest.json'))
+            && !fsSync.existsSync(path.join(syncDir, 'state.v1.yaml'))
+    }
+
+    /**
+     * Clear stale baseline and write revision 1. Used when sync/ is empty but
+     * device.json still has baseRevision (common after failed/partial setups).
+     */
+    private async reseedEmptySyncPack (): Promise<void> {
+        this.deviceState.baseRevision = null
+        this.deviceState.baseHash = null
+        await this.writeSyncPackage(1, null)
+    }
+
     private onFsEvent (): void {
         if (this.watchDebounce) {
             clearTimeout(this.watchDebounce)
@@ -278,13 +296,13 @@ export class DriveSyncService {
         const statePath = path.join(syncDir, 'state.v1.yaml')
 
         if (!fsSync.existsSync(manifestPath)) {
-            // No pack yet: seed if we have no baseline (first enable, or folder
-            // change cleared it via reconcileFolderBaseline). If we already synced
-            // this folder and files are only missing because Insync has not pulled
-            // yet, wait for download instead of overwriting the other PC.
-            if (this.deviceState.baseRevision === null) {
-                await this.writeSyncPackage(1, null)
-                this.status = 'aligned'
+            // Seed when: (1) first sync, (2) folder changed (baseline cleared), or
+            // (3) pack files are completely absent but device.json still has a
+            // stale baseRevision — otherwise Check now sits on waiting_download
+            // forever and sync/ stays empty. If Insync is mid-download of another
+            // PC's pack, a brief empty window can reseed; conflict UI covers that.
+            if (this.deviceState.baseRevision === null || this.syncPackAbsent(syncDir)) {
+                await this.reseedEmptySyncPack()
                 return
             }
             this.status = 'waiting_download'
@@ -516,10 +534,14 @@ export class DriveSyncService {
 
             this.deviceState.baseRevision = revision
             this.deviceState.baseHash = hash
+            this.deviceState.syncedFolderPath = this.config.store.cloudDriveSync.folderPath
             await this.persistDeviceState()
             this.lastAlignedDisplay = new Date().toLocaleString()
+            this.lastError = null
             this.status = 'aligned'
-        } catch {
+        } catch (err) {
+            this.lastError = err instanceof Error ? err.message : String(err)
+            console.error('[cloud-drive-sync] writeSyncPackage failed', err)
             this.status = 'write_failed'
         }
     }
