@@ -266,6 +266,12 @@ export class ConfigService {
         this.skipDriveSyncWrite = true
         try {
             this._store = mergeFn(this._store, syncBody)
+            // Encrypted configs re-wrap via vault.load() on save. If VaultService still
+            // holds the *previous* ciphertext, remote vault secrets are dropped and the
+            // Vault UI shows empty while "Encrypt config file" stays on.
+            if (this._store?.vault !== undefined) {
+                this.vault.setStore(this._store.vault)
+            }
             await this.save()
             await this.load()
         } finally {

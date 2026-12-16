@@ -2709,6 +2709,9 @@ msgstr "保险库是一个始终加密的容器，用于存放 SSH 密码和私�
 msgid "Vault is empty"
 msgstr "保险库为空"
 
+msgid "Vault is empty means there are no separate password or key entries listed here. With Encrypt config file on, connections can still live in the encrypted config — check Profiles. This alone does not mean all data was deleted."
+msgstr "「保险库为空」只表示这里没有单独列出的密码/密钥条目。若已开启「加密配置文件」，连接主机仍可能在加密配置里——请到「配置文件/连接」里查看。单凭这一句并不等于所有数据都丢了。"
+
 #: locale/tmp-html/tabby-core/src/components/unlockVaultModal.component.html:4
 #: locale/tmp-html/tabby-settings/src/components/vaultSettingsTab.component.html:44
 msgid "Vault is locked"

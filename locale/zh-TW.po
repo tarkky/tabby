@@ -2701,6 +2701,9 @@ msgstr "Vault是一個永遠加密的存儲空間，用來存放SSH密碼和私�
 msgid "Vault is empty"
 msgstr "金鑰庫是空的"
 
+msgid "Vault is empty means there are no separate password or key entries listed here. With Encrypt config file on, connections can still live in the encrypted config — check Profiles. This alone does not mean all data was deleted."
+msgstr "「金鑰庫是空的」只表示這裡沒有單獨列出的密碼/金鑰項目。若已開啟「加密設定檔」，連線主機仍可能在加密設定裡——請到「設定檔/連線」查看。單憑這一句並不表示所有資料都遺失了。"
+
 #: locale/tmp-html/tabby-core/src/components/unlockVaultModal.component.html:4
 #: locale/tmp-html/tabby-settings/src/components/vaultSettingsTab.component.html:44
 msgid "Vault is locked"

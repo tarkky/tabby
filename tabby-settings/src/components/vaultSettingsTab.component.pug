@@ -30,6 +30,10 @@ div(*ngIf='vault.isEnabled()')
         .text-center(*ngIf='!vaultContents.secrets.length')
             i.fas.fa-empty-set.fa-3x
             h3.m-3(translate) Vault is empty
+            .text-muted.px-4.mb-3(
+                *ngIf='config.store.encrypted',
+                translate='Vault is empty means there are no separate password or key entries listed here. With Encrypt config file on, connections can still live in the encrypted config — check Profiles. This alone does not mean all data was deleted.',
+            )
 
         .list-group
             .list-group-item.d-flex.align-items-center.p-1.ps-3(*ngFor='let secret of filteredSecrets')
