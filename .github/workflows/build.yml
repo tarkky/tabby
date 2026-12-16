@@ -608,21 +608,45 @@ jobs:
         ls -lah release-files
         test "$(find release-files -type f | wc -l)" -gt 0
 
-    - name: Publish / update prerelease
+    - name: Decide unique release tag
+      id: ver
+      run: |
+        SHORT_SHA="${GITHUB_SHA::8}"
+        PKG=$(ls release-files/tabby-*-linux-x64.deb \
+                 release-files/tabby-*-setup-x64.exe \
+                 release-files/tabby-*-macos-arm64.dmg 2>/dev/null | head -1 || true)
+        if [ -n "$PKG" ]; then
+          BASE=$(basename "$PKG")
+          # tabby-1.0.239-nightly.0-linux-x64.deb -> 1.0.239-nightly.0
+          VER=$(echo "$BASE" | sed -E 's/^tabby-(.+)-(linux|setup|portable|macos).*/\1/')
+        else
+          VER="ci.${GITHUB_RUN_NUMBER}"
+        fi
+        # New tag every publish — never reuse / overwrite a previous Release.
+        TAG="cds-v${VER}-r${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+        NAME="Cloud Drive Sync ${VER} (run ${GITHUB_RUN_NUMBER})"
+        echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+        echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+        echo "ver=${VER}" >> "$GITHUB_OUTPUT"
+        echo "Using release tag: ${TAG}"
+
+    - name: Publish new prerelease
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: cloud-drive-sync-ci
-        name: Cloud Drive Sync — CI packages
+        tag_name: ${{ steps.ver.outputs.tag }}
+        name: ${{ steps.ver.outputs.name }}
         prerelease: true
+        make_latest: false
         generate_release_notes: false
         body: |
-          Automatic package drop from **Package-Build** (not a formal versioned release).
+          Automatic package drop from **Package-Build** (prerelease; not a formal `v*` tagged product release).
 
+          - Package version: `${{ steps.ver.outputs.ver }}`
           - Branch / commit: `${{ github.ref_name }}` / `${{ github.sha }}`
           - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           - macOS builds may be unsigned; Linux/Windows from the same run are included when that job succeeded.
 
-          Re-run **Package-Build** (or push to `feature/cloud-drive-sync`) to refresh the files on this release.
+          Each successful publish creates a **new** Release tag. Older Releases are left as-is (not overwritten).
         files: |
           release-files/*
       env:
