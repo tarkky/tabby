@@ -413,7 +413,8 @@ export class DriveSyncService {
             && this.deviceState.baseHash === manifest.contentHash
 
         if (sameBase) {
-            if (fromLocalSave && this.hasLocalChanges() && !this.conflictPending) {
+            // conflictPending already excluded at runCycleInner entry
+            if (fromLocalSave && this.hasLocalChanges()) {
                 await this.writeSyncPackage(manifest.revision + 1, manifest)
             } else {
                 this.status = 'aligned'
@@ -496,9 +497,7 @@ export class DriveSyncService {
         ].filter(Boolean).join('\n')
         await fs.writeFile(path.join(conflictsDir, `${stamp}_note.txt`), note, 'utf8')
 
-        if (this.conflictDialogOpen) {
-            return
-        }
+        // Cycles are serialized; conflictPending ownership was taken above — open one dialog.
         this.conflictDialogOpen = true
         try {
             if (cloudCopyYaml) {
