@@ -2165,6 +2165,30 @@ msgstr "序列：{description}"
 msgid "Set master passphrase"
 msgstr "設定主密碼"
 
+msgid "Master passphrase requirements"
+msgstr "主密碼要求"
+
+msgid "Length: at least 12 characters. Longer is better."
+msgstr "長度：至少 12 個字元，越長越好。"
+
+msgid "Complexity: use a mix of uppercase letters, lowercase letters, numbers, and symbols—or a long memorable passphrase of several words."
+msgstr "複雜度：請混合使用大寫字母、小寫字母、數字和符號，或使用由多個詞組成的較長口令短語。"
+
+msgid "Purpose: this passphrase encrypts SSH passwords and private keys in the vault so they can sync or export with your connections."
+msgstr "作用：主密碼用於加密保險庫裡的 SSH 密碼和私鑰，以便它們能與連線一起同步或匯出。"
+
+msgid "It is never written to the cloud sync folder, an export file, or disk as plain text. Only you type it when unlocking."
+msgstr "主密碼不會以明文寫入雲端同步資料夾、匯出檔或磁碟。只有解鎖時由你親自輸入。"
+
+msgid "Every computer that should read the same passwords must use this same passphrase. If you forget it, the vault contents cannot be recovered."
+msgstr "需要查看同一批密碼的每台電腦都必須使用同一套主密碼。忘記後保險庫內容無法復原。"
+
+msgid "Master passphrase must be at least {count} characters."
+msgstr "主密碼至少需要 {count} 個字元。"
+
+msgid "For passphrases shorter than 20 characters, use at least three of: lowercase, uppercase, numbers, symbols."
+msgstr "短於 20 個字元時，請至少包含以下三類：小寫字母、大寫字母、數字、符號。"
+
 #: locale/tmp-html/tabby-settings/src/components/setVaultPassphraseModal.component.html:11
 msgid "Set passphrase"
 msgstr "設定密碼"
