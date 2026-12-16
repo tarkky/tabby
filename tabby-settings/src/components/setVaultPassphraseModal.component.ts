@@ -26,7 +26,7 @@ export class SetVaultPassphraseModalComponent {
     }
 
     ok (): void {
-        const value = this.passphrase ?? ''
+        const value = this.passphrase
         const check = this.validate(value)
         if (check) {
             this.error = check
