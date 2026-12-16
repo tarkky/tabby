@@ -3,8 +3,8 @@ h3.modal-header.m-0.pb-0(translate) Set master passphrase
     .alert.alert-info.mb-3
         .fw-bold.mb-2(translate) Master passphrase requirements
         ul.mb-0.ps-3
-            li(translate) Length: at least 12 characters. Longer is better.
-            li(translate) Complexity: use a mix of uppercase letters, lowercase letters, numbers, and symbols—or a long memorable passphrase of several words.
+            li(translate) Length: at least 8 characters. Longer is better.
+            li(translate) Complexity: under 16 characters, use at least three of uppercase, lowercase, numbers, and symbols. Longer memorable passphrases of several words are also fine.
             li(translate) Purpose: this passphrase encrypts SSH passwords and private keys in the vault so they can sync or export with your connections.
             li(translate) It is never written to the cloud sync folder, an export file, or disk as plain text. Only you type it when unlocking.
             li(translate) Every computer that should read the same passwords must use this same passphrase. If you forget it, the vault contents cannot be recovered.
@@ -12,15 +12,31 @@ h3.modal-header.m-0.pb-0(translate) Set master passphrase
     .mb-2.text-muted(translate) You can change it later, but it's unrecoverable if forgotten.
 
     .alert.alert-danger.mb-2(*ngIf='error') {{ error }}
+    .alert.alert-success.mb-2(*ngIf='success') {{ success }}
 
-    .input-group
+    label.form-label(translate) Master passphrase
+    .input-group.mb-3
         input.form-control.form-control-lg(
             [type]='showPassphrase ? "text" : "password"',
             autofocus,
             [(ngModel)]='passphrase',
-            (ngModelChange)='error = null',
+            (ngModelChange)='clearFeedback()',
             #input,
             placeholder='Master passphrase',
+            (keyup.enter)='ok()',
+            (keyup.esc)='cancel()',
+            autocomplete='new-password',
+        )
+        button.btn.btn-secondary((click)='showPassphrase = !showPassphrase')
+            i.fas.fa-eye
+
+    label.form-label(translate) Confirm master passphrase
+    .input-group
+        input.form-control.form-control-lg(
+            [type]='showPassphrase ? "text" : "password"',
+            [(ngModel)]='passphraseConfirm',
+            (ngModelChange)='clearFeedback()',
+            placeholder='Confirm master passphrase',
             (keyup.enter)='ok()',
             (keyup.esc)='cancel()',
             autocomplete='new-password',

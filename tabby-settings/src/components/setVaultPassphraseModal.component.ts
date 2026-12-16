@@ -2,7 +2,9 @@ import { Component, ViewChild, ElementRef } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import { TranslateService } from 'tabby-core'
 
-const MIN_LENGTH = 12
+const MIN_LENGTH = 8
+/** Below this length, require mixed character classes. Longer word-style passphrases are OK. */
+const COMPLEXITY_LENGTH = 16
 
 /** @hidden */
 @Component({
@@ -10,8 +12,10 @@ const MIN_LENGTH = 12
 })
 export class SetVaultPassphraseModalComponent {
     passphrase = ''
+    passphraseConfirm = ''
     showPassphrase = false
     error: string|null = null
+    success: string|null = null
     @ViewChild('input') input: ElementRef
 
     constructor (
@@ -25,14 +29,29 @@ export class SetVaultPassphraseModalComponent {
         })
     }
 
+    clearFeedback (): void {
+        this.error = null
+        this.success = null
+    }
+
     ok (): void {
+        this.success = null
         const value = this.passphrase
         const check = this.validate(value)
         if (check) {
             this.error = check
             return
         }
-        this.modalInstance.close(value)
+        if (value !== this.passphraseConfirm) {
+            this.error = this.translate.instant('The two passphrases do not match.')
+            return
+        }
+        this.error = null
+        this.success = this.translate.instant('Master passphrase accepted.')
+        // Brief success flash so the message is visible before the dialog closes.
+        setTimeout(() => {
+            this.modalInstance.close(value)
+        }, 400)
     }
 
     cancel (): void {
@@ -40,6 +59,9 @@ export class SetVaultPassphraseModalComponent {
     }
 
     private validate (value: string): string|null {
+        if (!value) {
+            return this.translate.instant('Enter a master passphrase.')
+        }
         if (value.length < MIN_LENGTH) {
             return this.translate.instant(
                 'Master passphrase must be at least {count} characters.',
@@ -53,10 +75,11 @@ export class SetVaultPassphraseModalComponent {
         const hasSymbol = /[^A-Za-z0-9]/.test(value)
         const classes = [hasLower, hasUpper, hasDigit, hasSymbol].filter(Boolean).length
 
-        // Long passphrases of words are OK; shorter ones need mixed character classes.
-        if (value.length < 20 && classes < 3) {
+        // Short passwords need mixed classes; longer word passphrases are fine.
+        if (value.length < COMPLEXITY_LENGTH && classes < 3) {
             return this.translate.instant(
-                'For passphrases shorter than 20 characters, use at least three of: lowercase, uppercase, numbers, symbols.',
+                'For passphrases shorter than {count} characters, use at least three of: lowercase, uppercase, numbers, symbols.',
+                { count: COMPLEXITY_LENGTH },
             )
         }
 

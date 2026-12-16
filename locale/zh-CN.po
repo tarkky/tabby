@@ -2197,11 +2197,11 @@ msgstr "设置主密码"
 msgid "Master passphrase requirements"
 msgstr "主密码要求"
 
-msgid "Length: at least 12 characters. Longer is better."
-msgstr "长度：至少 12 个字符，越长越好。"
+msgid "Length: at least 8 characters. Longer is better."
+msgstr "长度：至少 8 个字符，越长越好。"
 
-msgid "Complexity: use a mix of uppercase letters, lowercase letters, numbers, and symbols—or a long memorable passphrase of several words."
-msgstr "复杂度：请混合使用大写字母、小写字母、数字和符号，或使用由多个词组成的较长口令短语。"
+msgid "Complexity: under 16 characters, use at least three of uppercase, lowercase, numbers, and symbols. Longer memorable passphrases of several words are also fine."
+msgstr "复杂度：不足 16 个字符时，请至少包含大写、小写、数字、符号中的三类。更长的多词口令短语也可以。"
 
 msgid "Purpose: this passphrase encrypts SSH passwords and private keys in the vault so they can sync or export with your connections."
 msgstr "作用：主密码用于加密保险库里的 SSH 密码和私钥，以便它们能与连接一起同步或导出。"
@@ -2212,8 +2212,26 @@ msgstr "主密码不会以明文写入网盘同步文件夹、导出文件或磁
 msgid "Every computer that should read the same passwords must use this same passphrase. If you forget it, the vault contents cannot be recovered."
 msgstr "需要查看同一批密码的每台电脑都必须使用同一套主密码。忘记后保险库内容无法恢复。"
 
+msgid "Master passphrase"
+msgstr "主密码"
+
+msgid "Confirm master passphrase"
+msgstr "确认主密码"
+
+msgid "Enter a master passphrase."
+msgstr "请输入主密码。"
+
+msgid "The two passphrases do not match."
+msgstr "两次输入的主密码不一致。"
+
+msgid "Master passphrase accepted."
+msgstr "主密码已接受。"
+
 msgid "Master passphrase must be at least {count} characters."
 msgstr "主密码至少需要 {count} 个字符。"
+
+msgid "For passphrases shorter than {count} characters, use at least three of: lowercase, uppercase, numbers, symbols."
+msgstr "短于 {count} 个字符时，请至少包含以下三类：小写字母、大写字母、数字、符号。"
 
 msgid "For passphrases shorter than 20 characters, use at least three of: lowercase, uppercase, numbers, symbols."
 msgstr "短于 20 个字符时，请至少包含以下三类：小写字母、大写字母、数字、符号。"
