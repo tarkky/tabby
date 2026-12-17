@@ -385,16 +385,18 @@ export class VaultSettingsTabComponent extends BaseComponent {
                 continue
             }
             let changed = false
-            profile.options.privateKeys = profile.options.privateKeys.map((pk: unknown) => {
+            const next: unknown[] = []
+            for (const pk of profile.options.privateKeys) {
                 const id = privateKeyPath(pk)
                 if (id && profileKeyMatchesSelectedPath(id, selectedPath)) {
                     changed = true
-                    return vaultRef
+                    next.push(vaultRef)
+                } else {
+                    next.push(typeof pk === 'string' ? pk : id ?? pk)
                 }
-                return typeof pk === 'string' ? pk : id ?? pk
-            })
+            }
             // Deduplicate if several entries collapsed to the same vault ref
-            profile.options.privateKeys = [...new Set(profile.options.privateKeys as string[])]
+            profile.options.privateKeys = [...new Set(next as string[])]
             if (changed) {
                 updated++
             }
