@@ -625,6 +625,39 @@ msgstr "无法导入（格式无法识别、转换失败，或读取出错）：
 msgid "Could not import (unknown format or read error):"
 msgstr "无法导入（格式无法识别，或读取出错）："
 
+msgid "Import private key"
+msgstr "导入私钥"
+
+msgid "Set a vault master password first."
+msgstr "请先设置保险库主密码。"
+
+msgid "All Files"
+msgstr "所有文件"
+
+msgid "Could not import private key"
+msgstr "无法导入私钥"
+
+msgid "Unsupported key format for {name}. Use OpenSSH/PEM or a PuTTY .ppk file."
+msgstr "不支持 {name} 的密钥格式。请使用 OpenSSH/PEM 或 PuTTY 的 .ppk 文件。"
+
+msgid "Update SSH profiles that still point at this key file?"
+msgstr "是否更新仍指向此密钥文件的 SSH 连接？"
+
+msgid "{count} connection(s) still use a local file path for this key. Point them at the new vault entry so they work after restore."
+msgstr "有 {count} 个连接仍使用此密钥的本机文件路径。将它们指向新的保险库条目后，换机恢复也能连上。"
+
+msgid "Update profiles"
+msgstr "更新连接"
+
+msgid "Skip"
+msgstr "跳过"
+
+msgid "Imported {imported} private key(s) into the vault."
+msgstr "已将 {imported} 个私钥导入保险库。"
+
+msgid "Imported {imported} private key(s); updated {retargeted} SSH profile(s)."
+msgstr "已导入 {imported} 个私钥，并更新了 {retargeted} 个 SSH 连接。"
+
 
 #: tabby-settings/src/components/configSyncSettingsTab.component.ts:90
 msgid "Config uploaded"

@@ -98,6 +98,11 @@ export abstract class FileUpload extends FileTransfer {
 
     abstract read (): Promise<Uint8Array>
 
+    /** Absolute filesystem path when the upload came from a local dialog; null for browser/blob uploads. */
+    getPath (): string|null {
+        return null
+    }
+
     async readAll (): Promise<Uint8Array> {
         const result = new Uint8Array(this.getSize())
         let pos = 0
@@ -115,6 +120,8 @@ export abstract class FileUpload extends FileTransfer {
 
 export interface FileUploadOptions {
     multiple: boolean
+    /** Electron open-dialog filters (ignored on web). */
+    filters?: { name: string, extensions: string[] }[]
 }
 
 export class DirectoryUpload {

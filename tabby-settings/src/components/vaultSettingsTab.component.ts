@@ -1,9 +1,33 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
+import * as crypto from 'crypto'
 import { Component, HostBinding } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { BaseComponent, VaultService, VaultSecret, Vault, PlatformService, ConfigService, VAULT_SECRET_TYPE_FILE, PromptModalComponent, VaultFileSecret, TranslateService } from 'tabby-core'
+import {
+    BaseComponent,
+    VaultService,
+    VaultSecret,
+    Vault,
+    PlatformService,
+    ConfigService,
+    VAULT_SECRET_TYPE_FILE,
+    PromptModalComponent,
+    VaultFileSecret,
+    TranslateService,
+    NotificationsService,
+} from 'tabby-core'
 import { SetVaultPassphraseModalComponent } from './setVaultPassphraseModal.component'
 import { ShowSecretModalComponent } from './showSecretModal.component'
+import {
+    convertPpkToOpenSSH,
+    convertPpkWithPassphraseCandidates,
+    ppkHeaderRequiresPassphrase,
+} from '../cloudDriveSync/ppkToOpenSSH'
+import {
+    isOpenSSHOrPemPrivateKey,
+    isPuttyPrivateKey,
+    privateKeyPath,
+    profileKeyMatchesSelectedPath,
+} from '../cloudDriveSync/privateKeyDetect'
 
 
 /** @hidden */
@@ -23,6 +47,7 @@ export class VaultSettingsTabComponent extends BaseComponent {
         private platform: PlatformService,
         private ngbModal: NgbModal,
         private translate: TranslateService,
+        private notifications: NotificationsService,
     ) {
         super()
         if (vault.isOpen()) {
@@ -173,6 +198,208 @@ export class VaultSettingsTabComponent extends BaseComponent {
             await download.write(content)
             download.close()
         }
+    }
+
+    /**
+     * Import OpenSSH/PEM or PuTTY .ppk private keys into the vault as file secrets (vault://).
+     * Optionally retarget SSH profiles that still point at the same local path.
+     */
+    async importPrivateKey (): Promise<void> {
+        if (!this.vault.isEnabled()) {
+            this.notifications.error(this.translate.instant('Set a vault master password first.'))
+            return
+        }
+        if (!this.vaultContents) {
+            this.vaultContents = await this.vault.load()
+        }
+        if (!this.vaultContents) {
+            return
+        }
+
+        const transfers = await this.platform.startUpload({
+            multiple: true,
+            filters: [
+                {
+                    name: this.translate.instant('Private keys'),
+                    extensions: ['pem', 'key', 'ppk'],
+                },
+                { name: this.translate.instant('All Files'), extensions: ['*'] },
+            ],
+        })
+        if (!transfers.length) {
+            return
+        }
+
+        let imported = 0
+        let retargeted = 0
+        let askRetarget: boolean|null = null
+
+        for (const transfer of transfers) {
+            const name = transfer.getName()
+            const selectedPath = transfer.getPath()
+            const contents = Buffer.from(await transfer.readAll())
+            transfer.close()
+
+            let pemText: string|null = null
+
+            if (isPuttyPrivateKey(contents, selectedPath ?? name)) {
+                const text = contents.toString('utf8')
+                let converted = await convertPpkWithPassphraseCandidates(text, [''])
+                if (!converted.ok) {
+                    const needsPassphrase =
+                        converted.reason === 'passphrase_required' ||
+                        converted.reason === 'wrong_passphrase' ||
+                        ppkHeaderRequiresPassphrase(contents)
+                    if (!needsPassphrase) {
+                        this.notifications.error(
+                            this.translate.instant('Could not import private key'),
+                            converted.message,
+                        )
+                        continue
+                    }
+                    const modal = this.ngbModal.open(PromptModalComponent)
+                    modal.componentInstance.password = true
+                    modal.componentInstance.prompt = this.translate.instant(
+                        'Passphrase for PuTTY key ({name})',
+                        { name },
+                    )
+                    const passphrase = (await modal.result.catch(() => null))?.value
+                    if (!passphrase) {
+                        this.notifications.error(
+                            this.translate.instant('Encrypted PuTTY key needs a passphrase'),
+                            this.translate.instant(
+                                'Could not import {names} into the vault without the key passphrase. The file path was left unchanged.',
+                                { names: name },
+                            ),
+                        )
+                        continue
+                    }
+                    converted = await convertPpkToOpenSSH(text, passphrase)
+                    if (!converted.ok) {
+                        this.notifications.error(
+                            this.translate.instant('Could not import private key'),
+                            converted.message,
+                        )
+                        continue
+                    }
+                }
+                pemText = converted.privateKey
+            } else if (isOpenSSHOrPemPrivateKey(contents)) {
+                pemText = contents.toString('utf8')
+            } else {
+                this.notifications.error(
+                    this.translate.instant('Could not import private key'),
+                    this.translate.instant(
+                        'Unsupported key format for {name}. Use OpenSSH/PEM or a PuTTY .ppk file.',
+                        { name },
+                    ),
+                )
+                continue
+            }
+
+            const fileId = crypto.randomBytes(32).toString('hex')
+            const vaultRef = `vault://${fileId}`
+            await this.vault.addSecret({
+                type: VAULT_SECRET_TYPE_FILE,
+                key: {
+                    id: fileId,
+                    description: name,
+                },
+                value: Buffer.from(pemText, 'utf8').toString('base64'),
+            })
+            imported++
+
+            if (selectedPath) {
+                const matchCount = this.countProfilesMatchingPath(selectedPath)
+                if (matchCount > 0) {
+                    if (askRetarget === null) {
+                        const answer = await this.platform.showMessageBox({
+                            type: 'warning',
+                            message: this.translate.instant(
+                                'Update SSH profiles that still point at this key file?',
+                            ),
+                            detail: this.translate.instant(
+                                '{count} connection(s) still use a local file path for this key. Point them at the new vault entry so they work after restore.',
+                                { count: matchCount },
+                            ),
+                            buttons: [
+                                this.translate.instant('Update profiles'),
+                                this.translate.instant('Skip'),
+                            ],
+                            defaultId: 0,
+                            cancelId: 1,
+                        })
+                        askRetarget = answer.response === 0
+                    }
+                    if (askRetarget) {
+                        retargeted += this.retargetProfilesToVault(selectedPath, vaultRef)
+                    }
+                }
+            }
+        }
+
+        await this.loadVault()
+
+        if (imported > 0) {
+            if (retargeted > 0) {
+                await this.config.save()
+                this.notifications.info(
+                    this.translate.instant(
+                        'Imported {imported} private key(s); updated {retargeted} SSH profile(s).',
+                        { imported, retargeted },
+                    ),
+                )
+            } else {
+                this.notifications.info(
+                    this.translate.instant(
+                        'Imported {imported} private key(s) into the vault.',
+                        { imported },
+                    ),
+                )
+            }
+        }
+    }
+
+    private countProfilesMatchingPath (selectedPath: string): number {
+        let count = 0
+        for (const profile of this.config.store.profiles ?? []) {
+            if (profile.type !== 'ssh' || !Array.isArray(profile.options?.privateKeys)) {
+                continue
+            }
+            for (const pk of profile.options.privateKeys) {
+                const id = privateKeyPath(pk)
+                if (id && profileKeyMatchesSelectedPath(id, selectedPath)) {
+                    count++
+                    break
+                }
+            }
+        }
+        return count
+    }
+
+    /** Rewrite matching privateKeys entries to vault://. Returns number of profiles updated. */
+    private retargetProfilesToVault (selectedPath: string, vaultRef: string): number {
+        let updated = 0
+        for (const profile of this.config.store.profiles ?? []) {
+            if (profile.type !== 'ssh' || !Array.isArray(profile.options?.privateKeys)) {
+                continue
+            }
+            let changed = false
+            profile.options.privateKeys = profile.options.privateKeys.map((pk: unknown) => {
+                const id = privateKeyPath(pk)
+                if (id && profileKeyMatchesSelectedPath(id, selectedPath)) {
+                    changed = true
+                    return vaultRef
+                }
+                return typeof pk === 'string' ? pk : id ?? pk
+            })
+            // Deduplicate if several entries collapsed to the same vault ref
+            profile.options.privateKeys = [...new Set(profile.options.privateKeys as string[])]
+            if (changed) {
+                updated++
+            }
+        }
+        return updated
     }
 
     castAny = (x: any) => x

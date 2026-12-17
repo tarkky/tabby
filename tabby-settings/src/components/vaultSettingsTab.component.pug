@@ -10,6 +10,9 @@ div(*ngIf='vault.isEnabled()')
         .d-flex.ms-auto(ngbDropdown, *ngIf='vault.isEnabled()')
             button.btn.btn-secondary(ngbDropdownToggle, translate) Options
             div(ngbDropdownMenu)
+                a(ngbDropdownItem, (click)='importPrivateKey()')
+                    i.fas.fa-fw.fa-file-import
+                    span(translate) Import private key
                 a(ngbDropdownItem, (click)='changePassphrase()')
                     i.fas.fa-fw.fa-key
                     span(translate) Change the master passphrase
@@ -34,6 +37,7 @@ div(*ngIf='vault.isEnabled()')
                 *ngIf='config.store.encrypted',
                 translate='Vault is empty means there are no separate password or key entries listed here. With Encrypt config file on, connections can still live in the encrypted config — check Profiles. This alone does not mean all data was deleted.',
             )
+            button.btn.btn-primary.m-2((click)='importPrivateKey()', translate) Import private key
 
         .list-group
             .list-group-item.d-flex.align-items-center.p-1.ps-3(*ngFor='let secret of filteredSecrets')

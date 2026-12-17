@@ -278,6 +278,7 @@ export class ElectronPlatformService extends PlatformService {
                 {
                     buttonLabel: this.translate.instant('Select'),
                     properties,
+                    filters: options.filters,
                 },
             )
             if (result.canceled) {
@@ -442,6 +443,10 @@ class ElectronFileUpload extends FileUpload {
 
     getName (): string {
         return path.basename(this.filePath)
+    }
+
+    getPath (): string|null {
+        return this.filePath
     }
 
     getMode (): number {
