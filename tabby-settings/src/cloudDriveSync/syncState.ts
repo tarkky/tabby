@@ -106,7 +106,81 @@ export function packHashesMatch (stateYaml: string, manifestHash: string): boole
     return contentHash(stateYaml) === manifestHash
 }
 
-/** Only the device that wrote the current manifest may republish a torn pack. */
+/** True when this deviceId wrote the current (possibly torn) manifest. */
 export function isManifestWriter (manifestDeviceId: string|undefined, localDeviceId: string): boolean {
     return !!manifestDeviceId && !!localDeviceId && manifestDeviceId === localDeviceId
+}
+
+export interface SyncBodyCompleteness {
+    profiles: number
+    groups: number
+    vaultSecrets: number
+    vaultContentsLen: number
+}
+
+/** Counts used to decide which computer may replace a torn pack. */
+export function syncBodyCompleteness (body: Record<string, any>|null|undefined): SyncBodyCompleteness {
+    const profiles = Array.isArray(body?.profiles) ? body.profiles.length : 0
+    const groups = Array.isArray(body?.groups) ? body.groups.length : 0
+    const vault = body?.vault
+    const vaultSecrets = vault && Array.isArray(vault.secrets) ? vault.secrets.length : 0
+    const vaultContentsLen = vault && typeof vault.contents === 'string' ? vault.contents.length : 0
+    return { profiles, groups, vaultSecrets, vaultContentsLen }
+}
+
+export function compareSyncBodyCompleteness (local: SyncBodyCompleteness, live: SyncBodyCompleteness): number {
+    if (local.profiles !== live.profiles) {
+        return local.profiles - live.profiles
+    }
+    if (local.vaultSecrets !== live.vaultSecrets) {
+        return local.vaultSecrets - live.vaultSecrets
+    }
+    if (local.vaultContentsLen !== live.vaultContentsLen) {
+        return local.vaultContentsLen - live.vaultContentsLen
+    }
+    if (local.groups !== live.groups) {
+        return local.groups - live.groups
+    }
+    return 0
+}
+
+export function localHasSyncContent (body: Record<string, any>|null|undefined): boolean {
+    const score = syncBodyCompleteness(body)
+    return score.profiles > 0 || score.vaultSecrets > 0 || score.vaultContentsLen > 0
+}
+
+/**
+ * Torn pack republish:
+ * - Never rewrite only because this computer wrote the torn manifest.
+ * - A thinner local config/vault waits.
+ * - The previous writer may rewrite only when local content is strictly fuller
+ *   than the readable live state body.
+ * - Any other computer with local profiles/vault at least as complete as the
+ *   live state may rewrite a consistent pair from its current config + vault.
+ */
+export function mayRepublishTornPack (
+    localBody: Record<string, any>,
+    liveStateYaml: string,
+    isWriter: boolean,
+): boolean {
+    if (!localHasSyncContent(localBody)) {
+        return false
+    }
+    let liveBody: Record<string, any> = {}
+    try {
+        const parsed: unknown = parseSyncBody(liveStateYaml)
+        if (parsed && typeof parsed === 'object') {
+            liveBody = parsed as Record<string, any>
+        }
+    } catch {
+        liveBody = {}
+    }
+    const cmp = compareSyncBodyCompleteness(syncBodyCompleteness(localBody), syncBodyCompleteness(liveBody))
+    if (cmp < 0) {
+        return false
+    }
+    if (isWriter) {
+        return cmp > 0
+    }
+    return true
 }
