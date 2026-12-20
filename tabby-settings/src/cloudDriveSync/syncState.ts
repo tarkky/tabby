@@ -120,9 +120,10 @@ export interface SyncBodyCompleteness {
 
 /** Counts used to decide which computer may replace a torn pack. */
 export function syncBodyCompleteness (body: Record<string, any>|null|undefined): SyncBodyCompleteness {
-    const profiles = Array.isArray(body?.profiles) ? body.profiles.length : 0
-    const groups = Array.isArray(body?.groups) ? body.groups.length : 0
-    const vault = body?.vault
+    const store = body ?? {}
+    const profiles = Array.isArray(store.profiles) ? store.profiles.length : 0
+    const groups = Array.isArray(store.groups) ? store.groups.length : 0
+    const vault = store.vault
     const vaultSecrets = vault && Array.isArray(vault.secrets) ? vault.secrets.length : 0
     const vaultContentsLen = vault && typeof vault.contents === 'string' ? vault.contents.length : 0
     return { profiles, groups, vaultSecrets, vaultContentsLen }
