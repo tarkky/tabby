@@ -166,9 +166,9 @@ export class Application {
         }
     }
 
-    presentAllWindows (): void {
+    async presentAllWindows (): Promise<void> {
         for (const window of this.windows) {
-            window.present()
+            await window.present()
         }
     }
 
@@ -296,7 +296,7 @@ export class Application {
         if (!this.windows.length) {
             await this.newWindow()
         }
-        this.presentAllWindows()
+        await this.presentAllWindows()
         this.windows[this.windows.length - 1].passCliArguments(argv, cwd, true)
     }
 

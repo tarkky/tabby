@@ -1,7 +1,10 @@
 import * as glasstron from 'glasstron'
 import { autoUpdater } from 'electron-updater'
 import { Subject, Observable, debounceTime } from 'rxjs'
-import { BrowserWindow, app, ipcMain, Rectangle, Menu, screen, BrowserWindowConstructorOptions, TouchBar, nativeImage, WebContents, nativeTheme } from 'electron'
+import {
+    BrowserWindow, app, ipcMain, Rectangle, Menu, screen, BrowserWindowConstructorOptions,
+    TouchBar, nativeImage, WebContents, nativeTheme, dialog, RenderProcessGoneDetails,
+} from 'electron'
 import ElectronConfig = require('electron-config')
 import { enable as enableRemote } from '@electron/remote/main'
 import * as path from 'path'
@@ -12,6 +15,7 @@ import type { Application } from './app'
 import { parseArgs } from './cli'
 import { parseTabbyURL, isTabbyURL } from './urlHandler'
 import { isWindowsBuild } from './windows'
+import { logMainError } from './errors'
 
 
 export interface WindowOptions {
@@ -44,6 +48,10 @@ export class Window {
     private touchBarControl: any
     private isFluentVibrancy = false
     private dockHidden = false
+    private rendererGone = false
+    private rendererCrashCount = 0
+    private lastRendererCrashAt = 0
+    private recoveringRenderer = false
 
     get visible$ (): Observable<boolean> { return this.visible }
     get closed$ (): Observable<void> { return this.closed }
@@ -110,6 +118,9 @@ export class Window {
         }
 
         this.webContents = this.window.webContents
+        this.window.webContents.on('render-process-gone', (_event, details) => {
+            void this.handleRendererGone(details)
+        })
 
         this.window.webContents.once('did-finish-load', () => {
             if (process.platform === 'darwin') {
@@ -235,7 +246,7 @@ export class Window {
     }
 
     send (event: string, ...args: any[]): void {
-        if (!this.window) {
+        if (!this.window || this.isRendererGone()) {
             return
         }
         this.window.webContents.send(event, ...args)
@@ -247,6 +258,36 @@ export class Window {
 
     isDestroyed (): boolean {
         return !this.window || this.window.isDestroyed()
+    }
+
+    isRendererGone (): boolean {
+        if (this.rendererGone) {
+            return true
+        }
+        if (!this.window || this.window.isDestroyed()) {
+            return false
+        }
+        const contents = this.window.webContents
+        return contents.isDestroyed() || contents.isCrashed()
+    }
+
+    async recoverRenderer (): Promise<void> {
+        if (!this.window || this.window.isDestroyed() || this.recoveringRenderer) {
+            return
+        }
+        this.recoveringRenderer = true
+        try {
+            this.rendererGone = false
+            enableRemote(this.window.webContents)
+            const ready = this.waitForRendererReady()
+            this.window.webContents.reload()
+            await ready
+        } catch (error) {
+            this.rendererGone = true
+            logMainError('Failed to reload crashed renderer', error)
+        } finally {
+            this.recoveringRenderer = false
+        }
     }
 
     isFocused (): boolean {
@@ -283,7 +324,11 @@ export class Window {
     async show (): Promise<void> {
         if (!this.window) {
             return
-        }        await this.enableDockedWindowStyles(this.isDockedOnTop())
+        }
+        if (this.isRendererGone()) {
+            await this.recoverRenderer()
+        }
+        await this.enableDockedWindowStyles(this.isDockedOnTop())
         this.window.show()
         this.window.focus()
     }
@@ -371,6 +416,10 @@ export class Window {
 
         this.window.on('close', event => {
             if (!this.closing) {
+                if (this.isRendererGone()) {
+                    this.closing = true
+                    return
+                }
                 event.preventDefault()
                 this.send('host:window-close-request')
                 return
@@ -412,6 +461,7 @@ export class Window {
         })
 
         this.on('ready', () => {
+            this.rendererGone = false
             this.window?.webContents.send('start', {
                 config: this.configStore,
                 executable: app.getPath('exe'),
@@ -536,6 +586,62 @@ export class Window {
                 return
             }
             listener(e, ...args)
+        })
+    }
+
+    private async handleRendererGone (details: RenderProcessGoneDetails): Promise<void> {
+        this.rendererGone = true
+        logMainError('Renderer gone', JSON.stringify(details))
+        if (details.reason === 'clean-exit' || this.closing) {
+            return
+        }
+
+        const now = Date.now()
+        if (now - this.lastRendererCrashAt > 60000) {
+            this.rendererCrashCount = 0
+        }
+        this.rendererCrashCount++
+        this.lastRendererCrashAt = now
+
+        if (this.rendererCrashCount === 1) {
+            await this.recoverRenderer()
+            await this.show()
+            this.window?.moveTop()
+            return
+        }
+
+        const result = await dialog.showMessageBox({
+            type: 'error',
+            buttons: ['Reload window', 'Quit Tabby'],
+            defaultId: 0,
+            cancelId: 1,
+            title: 'Tabby',
+            message: 'The Tabby window crashed',
+            detail: 'The window process ran out of memory or stopped unexpectedly. Reload the window, or quit Tabby.',
+        })
+        if (result.response === 0) {
+            await this.recoverRenderer()
+            await this.show()
+            this.window?.moveTop()
+            return
+        }
+        this.closing = true
+        app.quit()
+    }
+
+    private waitForRendererReady (): Promise<void> {
+        return new Promise(resolve => {
+            const listener = (event: { sender: WebContents }) => {
+                if (event.sender === this.window?.webContents) {
+                    ipcMain.removeListener('ready', listener)
+                    resolve()
+                }
+            }
+            ipcMain.on('ready', listener)
+            setTimeout(() => {
+                ipcMain.removeListener('ready', listener)
+                resolve()
+            }, 15000)
         })
     }
 
