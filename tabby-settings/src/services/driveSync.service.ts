@@ -56,10 +56,14 @@ export class DriveSyncService {
     /** True while a native conflict/first-align dialog is open — blocks re-entry. */
     private conflictDialogOpen = false
     /** Serialize runCycle so watcher + poll + focus + startMonitoring cannot race. */
-    private cycleChain: Promise<void> = Promise.resolve()
+    private cycleInFlight: Promise<void>|null = null
+    private cycleRerun = false
+    private cycleRerunFromSave = false
     private watchDebounce: ReturnType<typeof setTimeout>|null = null
     private pollTimer: ReturnType<typeof setInterval>|null = null
     private retryTimer: ReturnType<typeof setTimeout>|null = null
+    /** One waiting_download retry chain at a time — extra scheduleRetry calls must not stack. */
+    private retryChainActive = false
     private watcher: fsSync.FSWatcher|null = null
     private pendingWriteTimer: ReturnType<typeof setTimeout>|null = null
     private subs: Subscription[] = []
@@ -232,6 +236,7 @@ export class DriveSyncService {
             clearTimeout(this.retryTimer)
             this.retryTimer = null
         }
+        this.retryChainActive = false
     }
 
     onWindowFocused (): void {
@@ -329,15 +334,39 @@ export class DriveSyncService {
         return this.localHash() !== this.deviceState.baseHash
     }
 
-    private async runCycle (fromLocalSave = false): Promise<void> {
-        // Chain cycles — concurrent startMonitoring / watcher / poll / focus must not
-        // each open a first-align / conflict dialog for the same folder state.
-        const next = this.cycleChain.then(
-            () => this.runCycleGuarded(fromLocalSave),
-            () => this.runCycleGuarded(fromLocalSave),
-        )
-        this.cycleChain = next.then(() => undefined, () => undefined)
-        return next
+    private runCycle (fromLocalSave = false): Promise<void> {
+        // Single-flight: a hash-mismatch retry storm used to append every call onto
+        // an unbounded promise chain, so the renderer re-read the sync pack
+        // thousands of times a second and grew to the ~4 GB V8 heap limit.
+        if (fromLocalSave) {
+            this.cycleRerunFromSave = true
+        }
+        if (this.cycleInFlight) {
+            this.cycleRerun = true
+            return this.cycleInFlight
+        }
+        this.cycleInFlight = this.drainCycles().finally(() => {
+            this.cycleInFlight = null
+            if (this.cycleRerun || this.cycleRerunFromSave) {
+                void this.runCycle(this.cycleRerunFromSave)
+            }
+        })
+        return this.cycleInFlight
+    }
+
+    private async drainCycles (): Promise<void> {
+        do {
+            this.cycleRerun = false
+            const fromSave = this.cycleRerunFromSave
+            this.cycleRerunFromSave = false
+            await this.runCycleGuarded(fromSave)
+            // Read through a helper: TS narrows the flags to false after the
+            // assignments above, and concurrent runCycle() calls set them again.
+        } while (this.pendingCycleRerun())
+    }
+
+    private pendingCycleRerun (): boolean {
+        return this.cycleRerun || this.cycleRerunFromSave
     }
 
     private async runCycleGuarded (fromLocalSave = false): Promise<void> {
@@ -444,19 +473,35 @@ export class DriveSyncService {
     }
 
     private scheduleRetry (): void {
+        // Hash mismatch used to call this on every cycle. Each call started a new
+        // timer chain and left the previous timeouts alive, so retries multiplied
+        // until the renderer busy-looped on manifest.json + state.v1.yaml.
+        if (this.retryChainActive) {
+            return
+        }
+        this.retryChainActive = true
         const delays = [1000, 2000, 5000]
         let i = 0
+        const finish = () => {
+            this.retryChainActive = false
+            this.retryTimer = null
+        }
         const tick = () => {
-            if (i < delays.length) {
-                this.retryTimer = setTimeout(() => {
-                    i++
-                    this.runCycle().then(() => {
-                        if (this.status === 'waiting_download') {
-                            tick()
-                        }
-                    })
-                }, delays[i])
+            if (i >= delays.length) {
+                finish()
+                return
             }
+            const delay = delays[i++]
+            this.retryTimer = setTimeout(() => {
+                this.retryTimer = null
+                void this.runCycle().then(() => {
+                    if (this.status === 'waiting_download') {
+                        tick()
+                    } else {
+                        finish()
+                    }
+                }, () => finish())
+            }, delay)
         }
         tick()
     }
