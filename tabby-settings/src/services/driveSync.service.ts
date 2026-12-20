@@ -10,6 +10,8 @@ import {
     applySyncBodyToLocal,
     buildSyncBody,
     contentHash,
+    isManifestWriter,
+    packHashesMatch,
     parseSyncBody,
     serializeSyncBody,
     syncBodiesEqual,
@@ -68,6 +70,11 @@ export class DriveSyncService {
     private pendingWriteTimer: ReturnType<typeof setTimeout>|null = null
     private subs: Subscription[] = []
     private initDone = false
+    /** First time this process saw a torn manifest/state pair. */
+    private tornMismatchSince: number|null = null
+    private lastTornRepublishAt = 0
+    /** Check now waits briefly, then the writer may republish. */
+    private checkNowRecover = false
 
     constructor (
         private config: ConfigService,
@@ -278,7 +285,12 @@ export class DriveSyncService {
         if (this.conflictPending && !this.conflictDialogOpen) {
             this.conflictPending = false
         }
-        await this.runCycle()
+        this.checkNowRecover = true
+        try {
+            await this.runCycle()
+        } finally {
+            this.checkNowRecover = false
+        }
     }
 
     /** True when the cloud sync/ directory has no pack files at all. */
@@ -425,17 +437,26 @@ export class DriveSyncService {
             return
         }
 
-        const manifest: SyncManifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+        let manifest: SyncManifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
         let stateYaml = ''
         if (fsSync.existsSync(statePath)) {
             stateYaml = await fs.readFile(statePath, 'utf8')
         }
-        const actualHash = contentHash(stateYaml)
-        if (actualHash !== manifest.contentHash) {
-            this.status = 'waiting_download'
-            this.scheduleRetry()
-            return
+        if (!packHashesMatch(stateYaml, manifest.contentHash)) {
+            const settled = await this.settleTornPack(syncDir, manifest)
+            if (!settled) {
+                return
+            }
+            manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+            stateYaml = fsSync.existsSync(statePath) ? await fs.readFile(statePath, 'utf8') : ''
+            if (!packHashesMatch(stateYaml, manifest.contentHash)) {
+                this.status = 'waiting_download'
+                this.lastError = 'Sync pack files do not match yet'
+                this.scheduleRetry()
+                return
+            }
         }
+        this.tornMismatchSince = null
 
         const remoteBody = parseSyncBody(stateYaml)
         const sameBase = this.deviceState.baseRevision === manifest.revision
@@ -470,6 +491,67 @@ export class DriveSyncService {
         if (firstAlign || this.hasLocalChanges()) {
             await this.enterConflict(manifest, stateYaml, null, false)
         }
+    }
+
+    /**
+     * Torn pack: wait briefly for the cloud client to finish the pair.
+     * Readers keep waiting. The writer republishes a consistent manifest+state
+     * from this computer's current config and vault. Do not restore .bak —
+     * backup pairs can themselves be torn.
+     */
+    private async settleTornPack (syncDir: string, manifest: SyncManifest): Promise<boolean> {
+        this.status = 'waiting_download'
+        this.lastError = 'Sync pack files do not match yet'
+        const now = Date.now()
+        const since = this.tornMismatchSince ?? now
+        this.tornMismatchSince = since
+
+        if (this.checkNowRecover) {
+            for (const delay of [1000, 2000, 5000]) {
+                await this.sleep(delay)
+                if (await this.packCurrentlyMatches(syncDir)) {
+                    this.lastError = null
+                    return true
+                }
+            }
+        }
+
+        const waitedLongEnough = Date.now() - since >= 8000
+        const writer = isManifestWriter(manifest.deviceId, this.deviceState.deviceId)
+        const cooledDown = Date.now() - this.lastTornRepublishAt >= 60000
+        if (writer && cooledDown && (this.checkNowRecover || waitedLongEnough)) {
+            this.lastTornRepublishAt = Date.now()
+            console.warn('[cloud-drive-sync] torn pack; writer republishing consistent manifest+state')
+            await this.writeSyncPackage(manifest.revision + 1, manifest)
+            if (await this.packCurrentlyMatches(syncDir)) {
+                this.tornMismatchSince = null
+                this.lastError = null
+                return true
+            }
+            return false
+        }
+
+        this.scheduleRetry()
+        return false
+    }
+
+    private async packCurrentlyMatches (syncDir: string): Promise<boolean> {
+        const manifestPath = path.join(syncDir, 'manifest.json')
+        const statePath = path.join(syncDir, 'state.v1.yaml')
+        if (!fsSync.existsSync(manifestPath) || !fsSync.existsSync(statePath)) {
+            return false
+        }
+        try {
+            const manifest: SyncManifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+            const stateYaml = await fs.readFile(statePath, 'utf8')
+            return packHashesMatch(stateYaml, manifest.contentHash)
+        } catch {
+            return false
+        }
+    }
+
+    private async sleep (ms: number): Promise<void> {
+        await new Promise(resolve => setTimeout(resolve, ms))
     }
 
     private scheduleRetry (): void {

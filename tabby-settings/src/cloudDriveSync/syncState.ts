@@ -101,3 +101,12 @@ export function isDriveRootPath (folderPath: string): boolean {
     const normalized = folderPath.replace(/[/\\]+$/, '')
     return /^[a-zA-Z]:$/.test(normalized) || normalized === '/'
 }
+
+export function packHashesMatch (stateYaml: string, manifestHash: string): boolean {
+    return contentHash(stateYaml) === manifestHash
+}
+
+/** Only the device that wrote the current manifest may republish a torn pack. */
+export function isManifestWriter (manifestDeviceId: string|undefined, localDeviceId: string): boolean {
+    return !!manifestDeviceId && !!localDeviceId && manifestDeviceId === localDeviceId
+}
