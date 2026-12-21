@@ -506,10 +506,21 @@ export class DriveSyncService {
         }
         this.emptyFolderPrompted = false
 
-        let manifest: SyncManifest
-        let stateYaml: string
+        let manifest: SyncManifest = {
+            schemaVersion: 1,
+            revision: 0,
+            contentHash: '',
+            baseRevision: null,
+            baseHash: null,
+            updatedAt: '',
+            deviceId: '',
+            deviceName: '',
+            vaultMode: 'secrets',
+            vaultVersion: null,
+        }
+        let stateYaml = ''
         try {
-            manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+            manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as SyncManifest
             stateYaml = await fs.readFile(statePath, 'utf8')
         } catch {
             this.status = 'waiting_download'
@@ -842,8 +853,8 @@ export class DriveSyncService {
             liveStateYaml = await fs.readFile(statePath, 'utf8')
         }
         try {
-            const parsed = parseSyncBody(liveStateYaml)
-            if (!parsed || typeof parsed !== 'object') {
+            const parsed: unknown = parseSyncBody(liveStateYaml)
+            if (parsed === null || typeof parsed !== 'object') {
                 return false
             }
         } catch {
@@ -917,7 +928,7 @@ export class DriveSyncService {
             } catch {
                 return 'wait'
             }
-            let parsed: unknown
+            let parsed: unknown = null
             try {
                 parsed = parseSyncBody(text)
             } catch {

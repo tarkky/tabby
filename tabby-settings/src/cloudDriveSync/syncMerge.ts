@@ -69,10 +69,6 @@ const SKIP_TOP_LEVEL = new Set([
     'cloudDriveSync',
 ])
 
-export function stableStringify (value: unknown): string {
-    return JSON.stringify(sortValue(value))
-}
-
 function sortValue (value: unknown): unknown {
     if (Array.isArray(value)) {
         return value.map(sortValue)
@@ -85,6 +81,10 @@ function sortValue (value: unknown): unknown {
         return out
     }
     return value
+}
+
+export function stableStringify (value: unknown): string {
+    return JSON.stringify(sortValue(value))
 }
 
 export function itemsEqual (a: unknown, b: unknown): boolean {
@@ -105,7 +105,7 @@ function profileName (profile: any, fallback: string): string {
 function byId (items: any[]|undefined): Map<string, any> {
     const map = new Map<string, any>()
     for (const item of items ?? []) {
-        if (item && item.id != null) {
+        if (item?.id != null) {
             map.set(String(item.id), item)
         }
     }
@@ -114,6 +114,13 @@ function byId (items: any[]|undefined): Map<string, any> {
 
 function tombstoneKey (kind: Tombstone['kind'], id: string): string {
     return `${kind}:${id}`
+}
+
+function capitalize (text: string): string {
+    if (!text) {
+        return text
+    }
+    return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 function readTombstones (body: Record<string, any>|null|undefined): Map<string, Tombstone> {
@@ -261,19 +268,89 @@ function mergeCollection (
     return { items: kept, tombstones: nextStones }
 }
 
-function capitalize (text: string): string {
-    if (!text) {
-        return text
-    }
-    return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
 function secretsById (secrets: VaultSecretLike[]|null|undefined): Map<string, VaultSecretLike> {
     const map = new Map<string, VaultSecretLike>()
     for (const secret of secrets ?? []) {
         map.set(secretId(secret), secret)
     }
     return map
+}
+
+function secretPayloadEqual (a: VaultSecretLike|undefined, b: VaultSecretLike|undefined): boolean {
+    if (a == null && b == null) {
+        return true
+    }
+    if (a == null || b == null) {
+        return false
+    }
+    return a.type === b.type && itemsEqual(a.key, b.key) && a.value === b.value
+}
+
+function profileEndpoints (profile: any): string[] {
+    const host = profile?.options?.host
+    const user = profile?.options?.user
+    const port = profile?.options?.port
+    if (host == null) {
+        return []
+    }
+    return [`${user ?? ''}@${host}:${port ?? ''}`]
+}
+
+function secretEndpoint (secret: VaultSecretLike|undefined): string|null {
+    const key = secret?.key as { user?: string, host?: string, port?: number }|undefined
+    if (key?.host == null) {
+        return null
+    }
+    return `${key.user ?? ''}@${key.host}:${key.port ?? ''}`
+}
+
+function relatedProfileName (
+    secret: VaultSecretLike|undefined,
+    profiles: { ancestor: any[], local: any[], remote: any[] },
+): string|null {
+    if (secret?.type !== 'ssh:password') {
+        return null
+    }
+    const endpoint = secretEndpoint(secret)
+    for (const profile of [...profiles.local, ...profiles.remote, ...profiles.ancestor]) {
+        if (profileEndpoints(profile).includes(endpoint ?? '')) {
+            return profileName(profile, String(profile.id))
+        }
+    }
+    return null
+}
+
+function scrubSecret (secret: VaultSecretLike|undefined): VaultSecretLike|undefined {
+    if (!secret) {
+        return undefined
+    }
+    return { type: secret.type, key: deepClone(secret.key) }
+}
+
+function secretConflict (
+    id: string,
+    secret: VaultSecretLike|undefined,
+    profiles: { ancestor: any[], local: any[], remote: any[] },
+    otherSideName: string,
+    localAction: string,
+    remoteAction: string,
+): SyncConflict {
+    const related = relatedProfileName(secret, profiles)
+    const what = secret?.type === 'ssh:password'
+        ? (related ? `Password for "${related}"` : 'A saved login password')
+        : secret?.type === 'ssh:key-passphrase'
+            ? 'A private-key passphrase'
+            : secret?.type === 'file'
+                ? 'A private-key file in the vault'
+                : 'A vault entry'
+    return conflict(
+        `secret:${id}`,
+        'secret',
+        `${what}: this computer and ${otherSideName} are not the same.`,
+        localAction === 'deleted' ? 'This computer deleted it.' : 'This computer has its own copy.',
+        remoteAction === 'deleted' ? `${capitalize(otherSideName)} deleted it.` : `${capitalize(otherSideName)} has a different copy.`,
+        otherSideName,
+    )
 }
 
 function mergeSecrets (
@@ -306,10 +383,8 @@ function mergeSecrets (
                 nextStones.push(stone)
                 continue
             }
-            conflicts.push(secretConflict(id, l ?? a, profiles, otherSideName, 'changed', 'deleted'))
-            if (l) {
-                kept.push(deepClone(l))
-            }
+            conflicts.push(secretConflict(id, l, profiles, otherSideName, 'changed', 'deleted'))
+            kept.push(deepClone(l))
             nextStones.push(stone)
             continue
         }
@@ -362,81 +437,8 @@ function mergeSecrets (
     return { secrets: kept, tombstones: nextStones }
 }
 
-function secretPayloadEqual (a: VaultSecretLike|undefined, b: VaultSecretLike|undefined): boolean {
-    if (a == null && b == null) {
-        return true
-    }
-    if (a == null || b == null) {
-        return false
-    }
-    return a.type === b.type && itemsEqual(a.key, b.key) && a.value === b.value
-}
-
-function scrubSecret (secret: VaultSecretLike|undefined): VaultSecretLike|undefined {
-    if (!secret) {
-        return undefined
-    }
-    return { type: secret.type, key: deepClone(secret.key) }
-}
-
-function secretConflict (
-    id: string,
-    secret: VaultSecretLike|undefined,
-    profiles: { ancestor: any[], local: any[], remote: any[] },
-    otherSideName: string,
-    localAction: string,
-    remoteAction: string,
-): SyncConflict {
-    const related = relatedProfileName(secret, profiles)
-    const what = secret?.type === 'ssh:password'
-        ? (related ? `Password for "${related}"` : 'A saved login password')
-        : secret?.type === 'ssh:key-passphrase'
-            ? 'A private-key passphrase'
-            : secret?.type === 'file'
-                ? 'A private-key file in the vault'
-                : 'A vault entry'
-    return conflict(
-        `secret:${id}`,
-        'secret',
-        `${what}: this computer and ${otherSideName} are not the same.`,
-        localAction === 'deleted' ? 'This computer deleted it.' : 'This computer has its own copy.',
-        remoteAction === 'deleted' ? `${capitalize(otherSideName)} deleted it.` : `${capitalize(otherSideName)} has a different copy.`,
-        otherSideName,
-    )
-}
-
-function profileEndpoints (profile: any): string[] {
-    const host = profile?.options?.host
-    const user = profile?.options?.user
-    const port = profile?.options?.port
-    if (host == null) {
-        return []
-    }
-    return [`${user ?? ''}@${host}:${port ?? ''}`]
-}
-
-function secretEndpoint (secret: VaultSecretLike|undefined): string|null {
-    const key = secret?.key as { user?: string, host?: string, port?: number }|undefined
-    if (!key || key.host == null) {
-        return null
-    }
-    return `${key.user ?? ''}@${key.host}:${key.port ?? ''}`
-}
-
-function relatedProfileName (
-    secret: VaultSecretLike|undefined,
-    profiles: { ancestor: any[], local: any[], remote: any[] },
-): string|null {
-    if (secret?.type !== 'ssh:password') {
-        return null
-    }
-    const endpoint = secretEndpoint(secret)
-    for (const profile of [...profiles.local, ...profiles.remote, ...profiles.ancestor]) {
-        if (profileEndpoints(profile).includes(endpoint ?? '')) {
-            return profileName(profile, String(profile.id))
-        }
-    }
-    return null
+function secretPayloadView (secret: VaultSecretLike): string {
+    return `${secretId(secret)}=${secret.value ?? ''}`
 }
 
 function loginTouched (ancestor: any, local: any, remote: any, ancestorSecrets: VaultSecretLike[], localSecrets: VaultSecretLike[], remoteSecrets: VaultSecretLike[]): { local: boolean, remote: boolean } {
@@ -457,8 +459,13 @@ function loginTouched (ancestor: any, local: any, remote: any, ancestorSecrets: 
     }
 }
 
-function secretPayloadView (secret: VaultSecretLike): string {
-    return `${secretId(secret)}=${secret.value ?? ''}`
+function loginView (profile: any, secrets: VaultSecretLike[], a: any, l: any, r: any): unknown {
+    const endpoints = new Set<string>([...profileEndpoints(a), ...profileEndpoints(l), ...profileEndpoints(r)])
+    const related = secrets
+        .filter(secret => secret.type === 'ssh:password' && endpoints.has(secretEndpoint(secret) ?? ''))
+        .map(secret => ({ id: secretId(secret), value: secret.value ?? '' }))
+        .sort((x, y) => x.id.localeCompare(y.id))
+    return { profile: profile ?? null, passwords: related }
 }
 
 function collapseLoginConflicts (
@@ -510,13 +517,14 @@ function collapseLoginConflicts (
     return [...conflicts.filter(item => !drop.has(item.id)), ...extra]
 }
 
-function loginView (profile: any, secrets: VaultSecretLike[], a: any, l: any, r: any): unknown {
-    const endpoints = new Set<string>([...profileEndpoints(a), ...profileEndpoints(l), ...profileEndpoints(r)])
-    const related = secrets
-        .filter(secret => secret.type === 'ssh:password' && endpoints.has(secretEndpoint(secret) ?? ''))
-        .map(secret => ({ id: secretId(secret), value: secret.value ?? '' }))
-        .sort((x, y) => x.id.localeCompare(y.id))
-    return { profile: profile ?? null, passwords: related }
+function withoutKey (body: Record<string, any>, key: string): Record<string, any> {
+    const next: Record<string, any> = {}
+    for (const [entryKey, value] of Object.entries(body)) {
+        if (entryKey !== key) {
+            next[entryKey] = value
+        }
+    }
+    return next
 }
 
 function mergeTopLevel (
@@ -526,7 +534,7 @@ function mergeTopLevel (
     body: Record<string, any>,
     conflicts: SyncConflict[],
     otherSideName: string,
-): void {
+): Record<string, any> {
     const keys = new Set<string>([...Object.keys(ancestor), ...Object.keys(local), ...Object.keys(remote)])
     for (const key of keys) {
         if (SKIP_TOP_LEVEL.has(key)) {
@@ -548,17 +556,17 @@ function mergeTopLevel (
             continue
         }
         if (picked.value === undefined) {
-            delete body[key]
+            body = withoutKey(body, key)
         } else {
             body[key] = deepClone(picked.value)
         }
     }
+    return body
 }
 
 function vaultFormatProblem (ancestor: Record<string, any>|null, local: Record<string, any>, remote: Record<string, any>): string|null {
-    const versions = [ancestor?.vault?.version, local?.vault?.version, remote?.vault?.version]
-    const localVersion = local?.vault?.version ?? null
-    const remoteVersion = remote?.vault?.version ?? null
+    const localVersion = local.vault?.version ?? null
+    const remoteVersion = remote.vault?.version ?? null
     const ancestorVersion = ancestor?.vault?.version ?? null
     if (localVersion != null && remoteVersion != null && localVersion !== remoteVersion) {
         const localChanged = localVersion !== ancestorVersion
@@ -571,13 +579,12 @@ function vaultFormatProblem (ancestor: Record<string, any>|null, local: Record<s
         }
         return 'The vault format on this computer and in the other copy is not the same.'
     }
-    void versions
     return null
 }
 
 export function vaultCiphertextsDiffer (local: Record<string, any>, remote: Record<string, any>): boolean {
-    const left = local?.vault?.contents ?? null
-    const right = remote?.vault?.contents ?? null
+    const left = local.vault?.contents ?? null
+    const right = remote.vault?.contents ?? null
     return left !== right
 }
 
@@ -592,8 +599,8 @@ export function mergeNeedsUnlock (vaultLocked: boolean, local: Record<string, an
 export function mergeSyncBodies (input: MergeInput): MergeResult {
     const otherSideName = input.otherSideName ?? 'the sync folder'
     const ancestor = input.ancestor ?? {}
-    const local = input.local ?? {}
-    const remote = input.remote ?? {}
+    const local = input.local
+    const remote = input.remote
     const conflicts: SyncConflict[] = []
 
     if (input.vaultLocked && mergeNeedsUnlock(true, local, remote)) {
@@ -626,8 +633,8 @@ export function mergeSyncBodies (input: MergeInput): MergeResult {
         }
     }
 
-    const body: Record<string, any> = {}
-    mergeTopLevel(ancestor, local, remote, body, conflicts, otherSideName)
+    let body: Record<string, any> = {}
+    body = mergeTopLevel(ancestor, local, remote, body, conflicts, otherSideName)
 
     const tombstones = readTombstones(ancestor)
     for (const stone of readTombstones(local).values()) {
@@ -750,9 +757,9 @@ export function applyConflictChoices (
     remote: Record<string, any>,
     localSecrets: VaultSecretLike[]|null,
     remoteSecrets: VaultSecretLike[]|null,
-    choices: Record<string, 'local'|'remote'>,
+    choices: Partial<Record<string, 'local'|'remote'>>,
 ): MergeResult {
-    const body = deepClone(merged.body)
+    let body = deepClone(merged.body)
     let secrets = merged.secrets ? merged.secrets.map(secret => deepClone(secret)) : null
     const localProfiles = byId(local.profiles)
     const remoteProfiles = byId(remote.profiles)
@@ -803,7 +810,7 @@ export function applyConflictChoices (
             const key = item.id.slice('setting:'.length)
             const source = choice === 'local' ? local[key] : remote[key]
             if (source === undefined) {
-                delete body[key]
+                body = withoutKey(body, key)
             } else {
                 body[key] = deepClone(source)
             }
