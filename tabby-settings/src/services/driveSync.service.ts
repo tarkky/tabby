@@ -677,9 +677,9 @@ export class DriveSyncService {
                 ? await this.vault.decrypt(this.ancestorBody.vault, passphrase)
                 : { secrets: [] }
             return {
-                local: localVault.secrets ?? [],
-                remote: remoteVault.secrets ?? [],
-                ancestor: ancestorVault.secrets ?? [],
+                local: localVault.secrets,
+                remote: remoteVault.secrets,
+                ancestor: ancestorVault.secrets,
             }
         } catch {
             return 'ask'
