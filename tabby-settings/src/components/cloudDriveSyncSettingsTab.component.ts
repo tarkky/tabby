@@ -76,7 +76,8 @@ export class CloudDriveSyncSettingsTabComponent extends BaseComponent {
             watching: this.translate.instant('Watching sync folder'),
             waiting_download: this.translate.instant('Waiting for cloud download'),
             folder_missing: this.translate.instant('Sync folder not found'),
-            conflict: this.translate.instant('Conflict — choose a side'),
+            conflict: this.translate.instant('Conflict — choose the listed items'),
+            needs_unlock: this.translate.instant('Unlock the vault to finish syncing passwords'),
             aligned: this.translate.instant('Aligned with sync folder'),
             write_failed: this.translate.instant('Write failed'),
         }

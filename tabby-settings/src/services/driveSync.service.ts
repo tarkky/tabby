@@ -4,6 +4,7 @@ import * as path from 'path'
 import * as os from 'os'
 import * as crypto from 'crypto'
 import { Injectable, NgZone } from '@angular/core'
+import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { Subscription, lastValueFrom } from 'rxjs'
 import { ConfigService, PlatformService, TranslateService, VaultService, isStoredVaultV1 } from 'tabby-core'
 import {
@@ -17,6 +18,23 @@ import {
     serializeSyncBody,
     syncBodiesEqual,
 } from '../cloudDriveSync/syncState'
+import {
+    VaultSecretLike,
+    applyConflictChoices,
+    describeAlignmentDiff,
+    emptyFolderDecision,
+    firstAlignNeedsAsk,
+    folderChangedSince,
+    formatAlignmentDiff,
+    isConflictCopyName,
+    mayWriteWhileConflictPending,
+    mergeAllowedForPack,
+    mergeNeedsUnlock,
+    mergeSyncBodies,
+    syncBodyLooksComplete,
+    tornRewriteClaimAllowed,
+} from '../cloudDriveSync/syncMerge'
+import { SyncConflictModalComponent } from '../components/syncConflictModal.component'
 
 export type DriveSyncStatus =
     | 'disabled'
@@ -24,6 +42,7 @@ export type DriveSyncStatus =
     | 'waiting_download'
     | 'folder_missing'
     | 'conflict'
+    | 'needs_unlock'
     | 'aligned'
     | 'write_failed'
 
@@ -47,6 +66,12 @@ interface SyncManifest {
     deviceName: string
     vaultMode: 'secrets'
     vaultVersion: number|null
+}
+
+interface PackSnapshot {
+    manifest: SyncManifest
+    stateYaml: string
+    body: Record<string, any>
 }
 
 @Injectable({ providedIn: 'root' })
@@ -76,6 +101,8 @@ export class DriveSyncService {
     private lastTornRepublishAt = 0
     /** Check now waits briefly, then a fuller local config may republish. */
     private checkNowRecover = false
+    private ancestorBody: Record<string, any>|null = null
+    private emptyFolderPrompted = false
 
     constructor (
         private config: ConfigService,
@@ -83,6 +110,7 @@ export class DriveSyncService {
         private vault: VaultService,
         private translate: TranslateService,
         private zone: NgZone,
+        private ngbModal: NgbModal,
     ) { }
 
     init (): void {
@@ -132,6 +160,10 @@ export class DriveSyncService {
         return path.join(this.getDeviceDir(), 'device.json')
     }
 
+    private ancestorFilePath (): string {
+        return path.join(this.getDeviceDir(), 'ancestor.v1.yaml')
+    }
+
     private deviceState: DeviceState = {
         deviceId: '',
         deviceName: '',
@@ -145,7 +177,6 @@ export class DriveSyncService {
         if (fsSync.existsSync(file)) {
             this.deviceState = JSON.parse(await fs.readFile(file, 'utf8'))
         } else {
-            // File deleted while the app was running — drop in-memory baseline.
             this.deviceState = {
                 deviceId: this.deviceState.deviceId || '',
                 deviceName: this.deviceState.deviceName || '',
@@ -158,29 +189,40 @@ export class DriveSyncService {
             this.deviceState.deviceId = crypto.randomUUID()
         }
         this.deviceState.deviceName = this.config.store.cloudDriveSync.deviceName || os.hostname()
-        this.reconcileFolderBaseline()
+        const folderChanged = this.reconcileFolderBaseline()
+        if (folderChanged) {
+            await this.dropAncestor()
+        } else {
+            await this.loadAncestor()
+        }
         await this.persistDeviceState()
     }
 
     /**
-     * If the user picks a different sync root, clear the revision baseline so an
-     * empty sync/ gets seeded (write) instead of waiting forever for a download.
+     * If the user picks a different sync root, clear the revision baseline so the
+     * next cycle treats this computer as not yet aligned with the new folder.
      */
-    private reconcileFolderBaseline (): void {
+    private reconcileFolderBaseline (): boolean {
         const folder = this.config.store.cloudDriveSync?.folderPath ?? null
         const prev = this.deviceState.syncedFolderPath ?? null
+        let changed = false
         if (folder && prev && path.resolve(folder) !== path.resolve(prev)) {
             this.deviceState.baseRevision = null
             this.deviceState.baseHash = null
+            changed = true
         }
         if (folder) {
             this.deviceState.syncedFolderPath = folder
         }
+        return changed
     }
 
     /** Call after the settings UI changes folderPath. */
     async onFolderPathChanged (): Promise<void> {
-        this.reconcileFolderBaseline()
+        const changed = this.reconcileFolderBaseline()
+        if (changed) {
+            await this.dropAncestor()
+        }
         await this.persistDeviceState()
         if (this.config.store.cloudDriveSync.enabled) {
             await this.runCycle()
@@ -189,6 +231,34 @@ export class DriveSyncService {
 
     private async persistDeviceState (): Promise<void> {
         await fs.writeFile(this.deviceFilePath(), JSON.stringify(this.deviceState, null, 2), 'utf8')
+    }
+
+    private async loadAncestor (): Promise<void> {
+        const file = this.ancestorFilePath()
+        if (!fsSync.existsSync(file)) {
+            this.ancestorBody = null
+            return
+        }
+        try {
+            this.ancestorBody = parseSyncBody(await fs.readFile(file, 'utf8'))
+        } catch {
+            this.ancestorBody = null
+        }
+    }
+
+    private async saveAncestor (body: Record<string, any>): Promise<void> {
+        await fs.mkdir(this.getDeviceDir(), { recursive: true })
+        await fs.writeFile(this.ancestorFilePath(), serializeSyncBody(body), 'utf8')
+        this.ancestorBody = body
+    }
+
+    private async dropAncestor (): Promise<void> {
+        this.ancestorBody = null
+        try {
+            await fs.unlink(this.ancestorFilePath())
+        } catch {
+            // already absent
+        }
     }
 
     async setEnabled (enabled: boolean): Promise<void> {
@@ -214,7 +284,6 @@ export class DriveSyncService {
             this.status = 'disabled'
             return
         }
-        // Transient: runCycle always replaces this with aligned / waiting / failed.
         this.status = 'watching'
         try {
             this.watcher = fsSync.watch(syncDir, { persistent: true }, () => {
@@ -253,10 +322,6 @@ export class DriveSyncService {
         }
     }
 
-    /**
-     * Manual / enable path: reload disk baseline, and if sync/ has no pack,
-     * always seed — never leave Status stuck on "watching".
-     */
     async checkNow (): Promise<void> {
         await this.loadDeviceState()
         if (!this.config.store.cloudDriveSync?.enabled) {
@@ -279,10 +344,9 @@ export class DriveSyncService {
             return
         }
         if (this.syncPackAbsent(syncDir)) {
-            await this.reseedEmptySyncPack()
+            await this.handleEmptyFolder(true)
             return
         }
-        // Manual check may re-prompt after "Decide later" (in-memory suppress).
         if (this.conflictPending && !this.conflictDialogOpen) {
             this.conflictPending = false
         }
@@ -294,20 +358,40 @@ export class DriveSyncService {
         }
     }
 
-    /** True when the cloud sync/ directory has no pack files at all. */
     private syncPackAbsent (syncDir: string): boolean {
         return !fsSync.existsSync(path.join(syncDir, 'manifest.json'))
             && !fsSync.existsSync(path.join(syncDir, 'state.v1.yaml'))
     }
 
-    /**
-     * Clear stale baseline and write revision 1. Used when sync/ is empty but
-     * device.json still has baseRevision (common after failed/partial setups).
-     */
-    private async reseedEmptySyncPack (): Promise<void> {
-        this.deviceState.baseRevision = null
-        this.deviceState.baseHash = null
-        await this.writeSyncPackage(1, null)
+    private async handleEmptyFolder (fromCheckNow: boolean): Promise<void> {
+        const previouslyAligned = this.deviceState.baseRevision !== null
+        if (emptyFolderDecision(previouslyAligned, false) === 'wait') {
+            this.status = 'waiting_download'
+            this.lastError = 'The sync folder looks empty. Tabby is waiting in case the cloud drive is still downloading.'
+            if (fromCheckNow && !this.emptyFolderPrompted) {
+                this.emptyFolderPrompted = true
+                const result = await this.platform.showMessageBox({
+                    type: 'warning',
+                    message: this.translate.instant(
+                        'The sync folder looks empty. This computer already synced with it before, so Tabby will wait.\n' +
+                        'Write this computer as the first copy only if this is a new empty folder.',
+                    ),
+                    buttons: [
+                        this.translate.instant('Wait'),
+                        this.translate.instant('Write this computer as the first copy'),
+                    ],
+                    defaultId: 0,
+                    cancelId: 0,
+                })
+                if (result.response === 1 && this.syncPackAbsent(this.getSyncDir()!)) {
+                    await this.writeSyncPackage(1, null, this.localBody())
+                }
+            }
+            this.scheduleRetry()
+            return
+        }
+        this.emptyFolderPrompted = false
+        await this.writeSyncPackage(1, null, this.localBody())
     }
 
     private onFsEvent (): void {
@@ -328,8 +412,6 @@ export class DriveSyncService {
     }
 
     private localBody (): Record<string, any> {
-        // Must use the raw store snapshot — ConfigProxy breaks deepClone/JSON.stringify
-        // and then export shows no dialog / sync stays on "watching" with an empty sync/.
         const plain = typeof (this.config as any).getPlainStore === 'function'
             ? (this.config as any).getPlainStore()
             : JSON.parse(JSON.stringify(this.config.store))
@@ -348,9 +430,6 @@ export class DriveSyncService {
     }
 
     private runCycle (fromLocalSave = false): Promise<void> {
-        // Single-flight: a hash-mismatch retry storm used to append every call onto
-        // an unbounded promise chain, so the renderer re-read the sync pack
-        // thousands of times a second and grew to the ~4 GB V8 heap limit.
         if (fromLocalSave) {
             this.cycleRerunFromSave = true
         }
@@ -373,8 +452,6 @@ export class DriveSyncService {
             const fromSave = this.cycleRerunFromSave
             this.cycleRerunFromSave = false
             await this.runCycleGuarded(fromSave)
-            // Read through a helper: TS narrows the flags to false after the
-            // assignments above, and concurrent runCycle() calls set them again.
         } while (this.pendingCycleRerun())
     }
 
@@ -397,7 +474,6 @@ export class DriveSyncService {
             this.status = 'disabled'
             return
         }
-        // Already in conflict (dialog open or Decide later) — do not re-enter.
         if (this.conflictPending || this.conflictDialogOpen) {
             this.status = 'conflict'
             return
@@ -418,38 +494,36 @@ export class DriveSyncService {
         const manifestPath = path.join(syncDir, 'manifest.json')
         const statePath = path.join(syncDir, 'state.v1.yaml')
 
-        if (!fsSync.existsSync(manifestPath)) {
-            // Seed when: (1) first sync, (2) folder changed (baseline cleared), or
-            // (3) pack files are completely absent but device.json still has a
-            // stale baseRevision — otherwise Status sticks on "watching" / waiting
-            // and sync/ stays empty.
-            if (this.deviceState.baseRevision === null || this.syncPackAbsent(syncDir)) {
-                await this.reseedEmptySyncPack()
+        if (!fsSync.existsSync(manifestPath) || !fsSync.existsSync(statePath)) {
+            if (this.syncPackAbsent(syncDir)) {
+                await this.handleEmptyFolder(false)
                 return
             }
+            this.status = 'waiting_download'
+            this.lastError = 'Sync pack files are incomplete'
+            this.scheduleRetry()
+            return
+        }
+        this.emptyFolderPrompted = false
+
+        let manifest: SyncManifest
+        let stateYaml: string
+        try {
+            manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+            stateYaml = await fs.readFile(statePath, 'utf8')
+        } catch {
             this.status = 'waiting_download'
             this.scheduleRetry()
             return
         }
 
-        const cloudCopy = await this.findCloudConflictCopy(syncDir)
-        if (cloudCopy) {
-            await this.enterConflict(null, await fs.readFile(statePath, 'utf8').catch(() => ''), cloudCopy, true)
-            return
-        }
-
-        let manifest: SyncManifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
-        let stateYaml = ''
-        if (fsSync.existsSync(statePath)) {
-            stateYaml = await fs.readFile(statePath, 'utf8')
-        }
-        if (!packHashesMatch(stateYaml, manifest.contentHash)) {
+        if (!mergeAllowedForPack(packHashesMatch(stateYaml, manifest.contentHash))) {
             const settled = await this.settleTornPack(syncDir, manifest)
             if (!settled) {
                 return
             }
             manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
-            stateYaml = fsSync.existsSync(statePath) ? await fs.readFile(statePath, 'utf8') : ''
+            stateYaml = await fs.readFile(statePath, 'utf8')
             if (!packHashesMatch(stateYaml, manifest.contentHash)) {
                 this.status = 'waiting_download'
                 this.lastError = 'Sync pack files do not match yet'
@@ -460,46 +534,232 @@ export class DriveSyncService {
         this.tornMismatchSince = null
 
         const remoteBody = parseSyncBody(stateYaml)
-        const sameBase = this.deviceState.baseRevision === manifest.revision
-            && this.deviceState.baseHash === manifest.contentHash
+        const copies = await this.readConflictCopies(syncDir)
+        if (copies === 'wait') {
+            this.status = 'waiting_download'
+            this.lastError = 'A conflict copy is still downloading'
+            this.scheduleRetry()
+            return
+        }
+        if (copies === 'ask') {
+            await this.enterUnreadableCopyConflict(manifest, stateYaml)
+            return
+        }
 
-        if (sameBase) {
-            // conflictPending already excluded at runCycleInner entry
-            if (fromLocalSave && this.hasLocalChanges()) {
-                await this.writeSyncPackage(manifest.revision + 1, manifest)
+        let folderBody = remoteBody
+        for (const copy of copies) {
+            const folded = mergeSyncBodies({
+                ancestor: this.ancestorBody ?? remoteBody,
+                local: folderBody,
+                remote: copy.body,
+                otherSideName: `the conflict copy ${copy.name}`,
+            })
+            if (folded.needsAsk) {
+                await this.enterUnreadableCopyConflict(manifest, stateYaml)
+                return
+            }
+            if (folded.conflicts.length) {
+                await this.enterMergeConflict(
+                    { manifest, stateYaml, body: copy.body },
+                    folderBody,
+                    folded,
+                    null,
+                )
+                return
+            }
+            folderBody = folded.body
+        }
+
+        await this.reconcileWithFolder({ manifest, stateYaml, body: folderBody }, fromLocalSave, copies.map(copy => copy.name))
+    }
+
+    private async reconcileWithFolder (pack: PackSnapshot, fromLocalSave: boolean, copyNames: string[]): Promise<void> {
+        const local = this.localBody()
+        const sameBase = this.deviceState.baseRevision === pack.manifest.revision
+            && this.deviceState.baseHash === pack.manifest.contentHash
+        const hasAncestor = this.ancestorBody != null && this.deviceState.baseRevision !== null
+
+        if (!hasAncestor) {
+            if (!firstAlignNeedsAsk(false, syncBodiesEqual(local, pack.body)) && copyNames.length === 0) {
+                this.deviceState.baseRevision = pack.manifest.revision
+                this.deviceState.baseHash = pack.manifest.contentHash
+                await this.persistDeviceState()
+                await this.saveAncestor(pack.body)
+                this.status = 'aligned'
+                this.lastError = null
+                return
+            }
+            await this.askFirstAlign(pack, local)
+            return
+        }
+
+        if (sameBase && copyNames.length === 0) {
+            if (fromLocalSave && this.hasLocalChanges() && mayWriteWhileConflictPending(this.conflictPending)) {
+                await this.commitBody(local, pack.manifest)
+            } else if (!this.hasLocalChanges()) {
+                this.status = 'aligned'
+                this.lastError = null
             } else {
                 this.status = 'aligned'
             }
             return
         }
 
-        const firstAlign = this.deviceState.baseRevision === null
-        const remoteDiffersFromLocal = !syncBodiesEqual(remoteBody, this.localBody())
+        if (mergeNeedsUnlock(this.vaultNeedsUnlockFromRemote(), local, pack.body)) {
+            this.status = 'needs_unlock'
+            this.lastError = 'Unlock the vault before passwords can be merged. The vault on this computer was not replaced.'
+            if (this.checkNowRecover) {
+                try {
+                    await this.vault.decrypt(this.vault.store!)
+                } catch {
+                    return
+                }
+            } else {
+                return
+            }
+        }
 
-        if (!this.hasLocalChanges() && !firstAlign) {
-            await this.applyRemote(remoteBody, manifest)
+        const secrets = await this.readSecretsForMerge(local, pack.body)
+        if (secrets === 'ask') {
+            await this.enterVaultAsk(pack)
             return
         }
 
-        if (firstAlign && !remoteDiffersFromLocal) {
-            this.deviceState.baseRevision = manifest.revision
-            this.deviceState.baseHash = manifest.contentHash
-            await this.persistDeviceState()
-            this.status = 'aligned'
+        const merged = mergeSyncBodies({
+            ancestor: this.ancestorBody,
+            local,
+            remote: pack.body,
+            localSecrets: secrets?.local ?? null,
+            remoteSecrets: secrets?.remote ?? null,
+            ancestorSecrets: secrets?.ancestor ?? null,
+            vaultLocked: false,
+        })
+
+        if (merged.needsAsk) {
+            await this.enterVaultAsk(pack)
             return
         }
 
-        if (firstAlign || this.hasLocalChanges()) {
-            await this.enterConflict(manifest, stateYaml, null, false)
+        if (merged.conflicts.length) {
+            await this.enterMergeConflict(pack, local, merged, secrets)
+            return
+        }
+
+        await this.finishMerge(merged.body, merged.secrets, pack.manifest)
+    }
+
+    private async readSecretsForMerge (local: Record<string, any>, remote: Record<string, any>): Promise<{ local: VaultSecretLike[], remote: VaultSecretLike[], ancestor: VaultSecretLike[] }|'ask'|null> {
+        if (!this.vault.isEnabled() || !local.vault || !remote.vault) {
+            return null
+        }
+        if (!this.vault.isOpen()) {
+            if (mergeNeedsUnlock(true, local, remote)) {
+                return 'ask'
+            }
+            return null
+        }
+        try {
+            const passphrase = await this.vault.getPassphrase()
+            const localVault = await this.vault.decrypt(local.vault, passphrase)
+            const remoteVault = await this.vault.decrypt(remote.vault, passphrase)
+            const ancestorVault = this.ancestorBody?.vault
+                ? await this.vault.decrypt(this.ancestorBody.vault, passphrase)
+                : { secrets: [] }
+            return {
+                local: localVault.secrets ?? [],
+                remote: remoteVault.secrets ?? [],
+                ancestor: ancestorVault.secrets ?? [],
+            }
+        } catch {
+            return 'ask'
         }
     }
 
-    /**
-     * Torn pack: wait briefly for the cloud client to finish the pair.
-     * Do not apply the mismatched body and do not restore .bak.
-     * Republish only from a computer whose unlocked local config is complete
-     * enough; the previous manifest writer does not win by identity alone.
-     */
+    private async finishMerge (body: Record<string, any>, secrets: VaultSecretLike[]|null, manifest: SyncManifest): Promise<void> {
+        const nextBody = await this.withMergedVault(body, secrets)
+        const latest = await this.readCurrentPack()
+        if (latest && folderChangedSince(manifest.revision, manifest.contentHash, latest.manifest.revision, latest.manifest.contentHash)) {
+            await this.reconcileWithFolder(latest, false, [])
+            return
+        }
+        const local = this.localBody()
+        if (!syncBodiesEqual(nextBody, local) || (secrets && this.vaultNeedsSecretWrite(secrets))) {
+            await this.config.applySyncPayload(nextBody, applySyncBodyToLocal)
+        }
+        const after = this.localBody()
+        if (!syncBodiesEqual(after, nextBody) || !latest || !syncBodiesEqual(nextBody, latest.body)) {
+            await this.commitBody(nextBody, latest?.manifest ?? manifest)
+            return
+        }
+        this.deviceState.baseRevision = latest.manifest.revision
+        this.deviceState.baseHash = latest.manifest.contentHash
+        await this.persistDeviceState()
+        await this.saveAncestor(latest.body)
+        this.lastAlignedDisplay = new Date().toLocaleString()
+        this.lastError = null
+        this.status = 'aligned'
+    }
+
+    private vaultNeedsSecretWrite (secrets: VaultSecretLike[]): boolean {
+        void secrets
+        return false
+    }
+
+    private async withMergedVault (body: Record<string, any>, secrets: VaultSecretLike[]|null): Promise<Record<string, any>> {
+        if (!secrets || !this.vault.isEnabled() || !this.vault.store) {
+            return body
+        }
+        const current = await this.vault.load()
+        if (!current) {
+            return body
+        }
+        const stored = await this.vault.encrypt({ config: current.config, secrets: secrets as any })
+        return { ...body, vault: stored }
+    }
+
+    private async commitBody (body: Record<string, any>, previous: SyncManifest|null): Promise<void> {
+        for (let attempt = 0; attempt < 5; attempt++) {
+            const latest = await this.readCurrentPack()
+            if (latest && previous && folderChangedSince(previous.revision, previous.contentHash, latest.manifest.revision, latest.manifest.contentHash)) {
+                await this.reconcileWithFolder(latest, false, [])
+                return
+            }
+            if (!latest && previous) {
+                this.status = 'waiting_download'
+                this.lastError = 'The sync folder changed before Tabby could write. Waiting.'
+                this.scheduleRetry()
+                return
+            }
+            const revision = (latest?.manifest.revision ?? previous?.revision ?? 0) + 1
+            await this.writeSyncPackage(revision, latest?.manifest ?? previous, body)
+            return
+        }
+        this.status = 'waiting_download'
+        this.scheduleRetry()
+    }
+
+    private async readCurrentPack (): Promise<PackSnapshot|null> {
+        const syncDir = this.getSyncDir()
+        if (!syncDir) {
+            return null
+        }
+        const manifestPath = path.join(syncDir, 'manifest.json')
+        const statePath = path.join(syncDir, 'state.v1.yaml')
+        if (!fsSync.existsSync(manifestPath) || !fsSync.existsSync(statePath)) {
+            return null
+        }
+        try {
+            const manifest: SyncManifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+            const stateYaml = await fs.readFile(statePath, 'utf8')
+            if (!packHashesMatch(stateYaml, manifest.contentHash)) {
+                return null
+            }
+            return { manifest, stateYaml, body: parseSyncBody(stateYaml) }
+        } catch {
+            return null
+        }
+    }
+
     private async settleTornPack (syncDir: string, manifest: SyncManifest): Promise<boolean> {
         this.status = 'waiting_download'
         this.lastError = 'Sync pack files do not match yet'
@@ -519,10 +779,11 @@ export class DriveSyncService {
 
         const waitedLongEnough = Date.now() - since >= 8000
         const cooledDown = Date.now() - this.lastTornRepublishAt >= 60000
-        if (cooledDown && (this.checkNowRecover || waitedLongEnough) && await this.localMayRepublishTornPack(syncDir, manifest)) {
+        if (cooledDown && (this.checkNowRecover || waitedLongEnough) && await this.claimTornRewrite(syncDir) && await this.localMayRepublishTornPack(syncDir, manifest)) {
             this.lastTornRepublishAt = Date.now()
+            await this.backupReadablePack(syncDir)
             console.warn('[cloud-drive-sync] torn pack; republishing consistent manifest+state from local config')
-            await this.writeSyncPackage(manifest.revision + 1, manifest)
+            await this.writeSyncPackage(manifest.revision + 1, manifest, this.localBody())
             if (await this.packCurrentlyMatches(syncDir)) {
                 this.tornMismatchSince = null
                 this.lastError = null
@@ -535,6 +796,42 @@ export class DriveSyncService {
         return false
     }
 
+    private async claimTornRewrite (syncDir: string): Promise<boolean> {
+        const claimPath = path.join(syncDir, 'rewrite.claim.json')
+        let claimDeviceId: string|null = null
+        let claimAgeMs: number|null = null
+        if (fsSync.existsSync(claimPath)) {
+            try {
+                const claim = JSON.parse(await fs.readFile(claimPath, 'utf8'))
+                claimDeviceId = claim.deviceId ?? null
+                claimAgeMs = Date.now() - Date.parse(claim.at)
+            } catch {
+                claimDeviceId = null
+            }
+        }
+        if (!tornRewriteClaimAllowed(claimDeviceId, claimAgeMs, this.deviceState.deviceId)) {
+            return false
+        }
+        await fs.writeFile(claimPath, JSON.stringify({ deviceId: this.deviceState.deviceId, at: new Date().toISOString() }), 'utf8')
+        return true
+    }
+
+    private async backupReadablePack (syncDir: string): Promise<void> {
+        const conflictsDir = path.join(syncDir, 'conflicts')
+        await fs.mkdir(conflictsDir, { recursive: true })
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19).replace('T', '_')
+        for (const name of ['manifest.json', 'state.v1.yaml']) {
+            const source = path.join(syncDir, name)
+            if (fsSync.existsSync(source)) {
+                await fs.copyFile(source, path.join(conflictsDir, `${stamp}_torn_${name}`))
+            }
+        }
+        await fs.writeFile(path.join(conflictsDir, `${stamp}_local.yaml`), serializeSyncBody(this.localBody()), 'utf8')
+        if (this.ancestorBody) {
+            await fs.writeFile(path.join(conflictsDir, `${stamp}_ancestor.yaml`), serializeSyncBody(this.ancestorBody), 'utf8')
+        }
+    }
+
     private async localMayRepublishTornPack (syncDir: string, manifest: SyncManifest): Promise<boolean> {
         if (this.vaultNeedsUnlockFromRemote()) {
             return false
@@ -543,6 +840,15 @@ export class DriveSyncService {
         let liveStateYaml = ''
         if (fsSync.existsSync(statePath)) {
             liveStateYaml = await fs.readFile(statePath, 'utf8')
+        }
+        try {
+            const parsed = parseSyncBody(liveStateYaml)
+            if (!parsed || typeof parsed !== 'object') {
+                return false
+            }
+        } catch {
+            // Unreadable body: keep waiting. Do not rewrite revision 1 or guess.
+            return false
         }
         const writer = isManifestWriter(manifest.deviceId, this.deviceState.deviceId)
         return mayRepublishTornPack(this.localBody(), liveStateYaml, writer)
@@ -568,9 +874,6 @@ export class DriveSyncService {
     }
 
     private scheduleRetry (): void {
-        // Hash mismatch used to call this on every cycle. Each call started a new
-        // timer chain and left the previous timeouts alive, so retries multiplied
-        // until the renderer busy-looped on manifest.json + state.v1.yaml.
         if (this.retryChainActive) {
             return
         }
@@ -601,123 +904,185 @@ export class DriveSyncService {
         tick()
     }
 
-    private async findCloudConflictCopy (syncDir: string): Promise<string|null> {
+    private async readConflictCopies (syncDir: string): Promise<{ name: string, body: Record<string, any> }[]|'wait'|'ask'> {
         const entries = await fs.readdir(syncDir)
+        const copies: { name: string, body: Record<string, any> }[] = []
         for (const name of entries) {
-            const lower = name.toLowerCase()
-            if ((lower.includes('conflict') || name.includes('冲突')) && name.endsWith('.yaml')) {
-                return fs.readFile(path.join(syncDir, name), 'utf8')
+            if (!isConflictCopyName(name) || !name.toLowerCase().endsWith('.yaml') && !name.toLowerCase().endsWith('.yml')) {
+                continue
             }
+            let text = ''
+            try {
+                text = await fs.readFile(path.join(syncDir, name), 'utf8')
+            } catch {
+                return 'wait'
+            }
+            let parsed: unknown
+            try {
+                parsed = parseSyncBody(text)
+            } catch {
+                return 'wait'
+            }
+            if (!syncBodyLooksComplete(parsed)) {
+                return 'ask'
+            }
+            copies.push({ name, body: parsed as Record<string, any> })
         }
-        return null
+        return copies
     }
 
-    private async enterConflict (manifest: SyncManifest|null, remoteYaml: string, cloudCopyYaml: string|null, fromCloud: boolean): Promise<void> {
-        // Atomic under JS single-thread: first caller owns the conflict; others bail.
-        if (this.conflictPending || this.conflictDialogOpen) {
-            this.status = 'conflict'
-            return
-        }
+    private async enterUnreadableCopyConflict (manifest: SyncManifest, remoteYaml: string): Promise<void> {
+        await this.saveConflictCopies(manifest, remoteYaml, null, true)
         this.conflictPending = true
         this.status = 'conflict'
-        const syncDir = this.getSyncDir()!
-        const conflictsDir = path.join(syncDir, 'conflicts')
-        await fs.mkdir(conflictsDir, { recursive: true })
-        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19).replace('T', '_')
-        const localYaml = serializeSyncBody(this.localBody())
-        const remoteContent = cloudCopyYaml ?? remoteYaml
-        await fs.writeFile(path.join(conflictsDir, `${stamp}_local.yaml`), localYaml, 'utf8')
-        await fs.writeFile(path.join(conflictsDir, `${stamp}_remote.yaml`), remoteContent, 'utf8')
-        const note = [
-            `Local device: ${this.deviceState.deviceName}`,
-            `Base revision: ${this.deviceState.baseRevision ?? 'none'}`,
-            `Folder revision: ${manifest?.revision ?? 'unknown'}`,
-            `Remote device: ${manifest?.deviceName ?? 'cloud copy'}`,
-            fromCloud ? 'Source: cloud conflict copy' : '',
-        ].filter(Boolean).join('\n')
-        await fs.writeFile(path.join(conflictsDir, `${stamp}_note.txt`), note, 'utf8')
-
-        // Cycles are serialized; conflictPending ownership was taken above — open one dialog.
         this.conflictDialogOpen = true
         try {
-            if (cloudCopyYaml) {
-                await this.showConflictDialog(true, manifest)
-            } else {
-                await this.showConflictDialog(false, manifest)
-            }
+            await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant(
+                    'A cloud conflict copy needs your attention.\n' +
+                    'The official files were not renamed or replaced. Copies were saved under conflicts.',
+                ),
+                buttons: [this.translate.instant('Decide later')],
+                defaultId: 0,
+                cancelId: 0,
+            })
         } finally {
             this.conflictDialogOpen = false
         }
     }
 
-    private async showConflictDialog (cloudCopy: boolean, manifest: SyncManifest|null): Promise<void> {
-        const deviceName = this.deviceState.deviceName
-        let message = ''
-        if (cloudCopy) {
-            message = this.translate.instant(
-                'A cloud conflict copy was found. Tabby will not rename it to the official file.\n' +
-                'Both copies were saved under conflicts. Choose which side to keep.',
-            )
-        } else if (this.deviceState.baseRevision === null) {
-            message = this.translate.instant(
-                'This computer has not been aligned with this folder yet.\n\n' +
-                'This computer ({device}): not yet aligned\n' +
-                'Folder version: {rev} from "{remote}"',
-                { device: deviceName, rev: manifest?.revision ?? '?', remote: manifest?.deviceName ?? '?' },
-            )
-        } else {
-            message = this.translate.instant(
-                'Both computers changed the config. Tabby did not overwrite either side.\n' +
-                'Copies are in the sync folder under conflicts.\n\n' +
-                'This computer ({device}): based on version {base}\n' +
-                'Folder version: {rev} from "{remote}"',
-                {
-                    device: deviceName,
-                    base: this.deviceState.baseRevision,
-                    rev: manifest?.revision ?? '?',
-                    remote: manifest?.deviceName ?? '?',
-                },
-            )
-        }
-
-        const result = await this.platform.showMessageBox({
-            type: 'warning',
-            message,
-            buttons: [
-                this.translate.instant('Use this computer\'s version'),
-                this.translate.instant('Use the other computer\'s version'),
-                this.translate.instant('Decide later'),
-            ],
-            defaultId: 2,
-            cancelId: 2,
-        })
-
-        if (result.response === 2) {
-            return
-        }
-        if (result.response === 0) {
-            await this.resolveUseLocal(manifest)
-        } else {
-            await this.resolveUseRemote(manifest)
+    private async askFirstAlign (pack: PackSnapshot, local: Record<string, any>): Promise<void> {
+        const diff = describeAlignmentDiff(local, pack.body)
+        await this.saveConflictCopies(pack.manifest, pack.stateYaml, null, false)
+        this.conflictPending = true
+        this.status = 'conflict'
+        this.conflictDialogOpen = true
+        try {
+            const result = await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant(
+                    'This computer has not been aligned with this folder yet.\n' +
+                    'Tabby will not merge or overwrite until you choose.',
+                ),
+                detail: formatAlignmentDiff(diff, 'the sync folder'),
+                buttons: [
+                    this.translate.instant('Use this computer\'s version'),
+                    this.translate.instant('Use the sync folder\'s version'),
+                    this.translate.instant('Merge items that do not conflict'),
+                    this.translate.instant('Decide later'),
+                ],
+                defaultId: 3,
+                cancelId: 3,
+            })
+            if (result.response === 3) {
+                return
+            }
+            this.conflictPending = false
+            if (result.response === 0) {
+                await this.commitBody(local, pack.manifest)
+                return
+            }
+            if (result.response === 1) {
+                await this.applyRemote(pack.body, pack.manifest)
+                return
+            }
+            const secrets = await this.readSecretsForMerge(local, pack.body)
+            if (secrets === 'ask') {
+                this.conflictPending = true
+                this.status = 'needs_unlock'
+                return
+            }
+            const merged = mergeSyncBodies({
+                ancestor: null,
+                local,
+                remote: pack.body,
+                localSecrets: secrets?.local ?? null,
+                remoteSecrets: secrets?.remote ?? null,
+                ancestorSecrets: [],
+            })
+            if (merged.conflicts.length) {
+                this.conflictPending = true
+                await this.enterMergeConflict(pack, local, merged, secrets)
+                return
+            }
+            await this.finishMerge(merged.body, merged.secrets, pack.manifest)
+        } finally {
+            this.conflictDialogOpen = false
         }
     }
 
-    private async resolveUseLocal (manifest: SyncManifest|null): Promise<void> {
-        const nextRev = (manifest?.revision ?? 0) + 1
-        await this.writeSyncPackage(nextRev, manifest)
-        this.conflictPending = false
-        this.status = 'aligned'
+    private async enterVaultAsk (pack: PackSnapshot): Promise<void> {
+        await this.saveConflictCopies(pack.manifest, pack.stateYaml, null, false)
+        this.conflictPending = true
+        this.status = 'conflict'
+        this.conflictDialogOpen = true
+        try {
+            await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant(
+                    'The vault could not be merged. This computer kept its current vault.\n' +
+                    'Copies were saved under conflicts. The vault was not cleared.',
+                ),
+                buttons: [this.translate.instant('Decide later')],
+                defaultId: 0,
+                cancelId: 0,
+            })
+        } finally {
+            this.conflictDialogOpen = false
+        }
     }
 
-    private async resolveUseRemote (manifest: SyncManifest|null): Promise<void> {
-        const statePath = path.join(this.getSyncDir()!, 'state.v1.yaml')
-        const stateYaml = await fs.readFile(statePath, 'utf8')
-        const remoteBody = parseSyncBody(stateYaml)
-        await this.applyRemote(remoteBody, manifest ?? {
-            revision: 0,
-            contentHash: contentHash(stateYaml),
-        } as SyncManifest)
-        this.conflictPending = false
+    private async enterMergeConflict (
+        pack: PackSnapshot,
+        local: Record<string, any>,
+        merged: ReturnType<typeof mergeSyncBodies>,
+        secrets: { local: VaultSecretLike[], remote: VaultSecretLike[], ancestor: VaultSecretLike[] }|null,
+    ): Promise<void> {
+        await this.saveConflictCopies(pack.manifest, pack.stateYaml, null, false)
+        this.conflictPending = true
+        this.status = 'conflict'
+        this.conflictDialogOpen = true
+        try {
+            const modal = this.ngbModal.open(SyncConflictModalComponent, { size: 'lg' })
+            modal.componentInstance.conflicts = merged.conflicts
+            const choices = await modal.result.catch(() => null)
+            if (!choices) {
+                return
+            }
+            const resolved = applyConflictChoices(
+                merged,
+                local,
+                pack.body,
+                secrets?.local ?? null,
+                secrets?.remote ?? null,
+                choices,
+            )
+            if (resolved.conflicts.length) {
+                return
+            }
+            this.conflictPending = false
+            await this.finishMerge(resolved.body, resolved.secrets, pack.manifest)
+        } finally {
+            this.conflictDialogOpen = false
+        }
+    }
+
+    private async saveConflictCopies (manifest: SyncManifest|null, remoteYaml: string, cloudCopyYaml: string|null, fromCloud: boolean): Promise<void> {
+        const syncDir = this.getSyncDir()!
+        const conflictsDir = path.join(syncDir, 'conflicts')
+        await fs.mkdir(conflictsDir, { recursive: true })
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19).replace('T', '_')
+        await fs.writeFile(path.join(conflictsDir, `${stamp}_local.yaml`), serializeSyncBody(this.localBody()), 'utf8')
+        await fs.writeFile(path.join(conflictsDir, `${stamp}_remote.yaml`), cloudCopyYaml ?? remoteYaml, 'utf8')
+        const note = [
+            `Local device: ${this.deviceState.deviceName}`,
+            `Base revision: ${this.deviceState.baseRevision ?? 'none'}`,
+            `Folder revision: ${manifest?.revision ?? 'unknown'}`,
+            `Folder writer: ${manifest?.deviceName ?? 'cloud copy'}`,
+            fromCloud ? 'Source: cloud conflict copy' : '',
+        ].filter(Boolean).join('\n')
+        await fs.writeFile(path.join(conflictsDir, `${stamp}_note.txt`), note, 'utf8')
     }
 
     private async applyRemote (remoteBody: Record<string, any>, manifest: Partial<SyncManifest>): Promise<void> {
@@ -725,20 +1090,19 @@ export class DriveSyncService {
         this.deviceState.baseRevision = manifest.revision ?? null
         this.deviceState.baseHash = manifest.contentHash ?? contentHash(serializeSyncBody(remoteBody))
         await this.persistDeviceState()
+        await this.saveAncestor(remoteBody)
         this.lastAlignedDisplay = new Date().toLocaleString()
         this.status = 'aligned'
+        this.conflictPending = false
     }
 
-    private async writeSyncPackage (revision: number, previousManifest: SyncManifest|null): Promise<void> {
+    private async writeSyncPackage (revision: number, previousManifest: SyncManifest|null, body: Record<string, any>): Promise<void> {
         const syncDir = this.getSyncDir()!
         const stateTmp = path.join(syncDir, 'state.v1.yaml.tmp')
         const statePath = path.join(syncDir, 'state.v1.yaml')
         const manifestPath = path.join(syncDir, 'manifest.json')
 
         try {
-            // localBody/serialize must be inside try — otherwise a ConfigProxy throw
-            // leaves Status stuck on "watching" with an empty sync/.
-            const body = this.localBody()
             const yamlText = serializeSyncBody(body)
             const hash = contentHash(yamlText)
 
@@ -771,9 +1135,11 @@ export class DriveSyncService {
             this.deviceState.baseHash = hash
             this.deviceState.syncedFolderPath = this.config.store.cloudDriveSync.folderPath
             await this.persistDeviceState()
+            await this.saveAncestor(body)
             this.lastAlignedDisplay = new Date().toLocaleString()
             this.lastError = null
             this.status = 'aligned'
+            this.conflictPending = false
         } catch (err) {
             this.lastError = err instanceof Error ? err.message : String(err)
             console.error('[cloud-drive-sync] writeSyncPackage failed', err)
@@ -781,7 +1147,6 @@ export class DriveSyncService {
         }
     }
 
-    /** @returns true if a file was written; false if the user canceled the dialog. */
     async exportToFile (): Promise<boolean> {
         let yamlText = ''
         try {
@@ -806,34 +1171,62 @@ export class DriveSyncService {
         }
         const yamlText = await fs.readFile(filePath, 'utf8')
         const imported = parseSyncBody(yamlText)
-        if (!syncBodiesEqual(imported, this.localBody())) {
+        const local = this.localBody()
+        if (!syncBodiesEqual(imported, local)) {
             this.conflictPending = true
             const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19).replace('T', '_')
             const syncDir = this.getSyncDir()
             if (syncDir) {
                 const conflictsDir = path.join(syncDir, 'conflicts')
                 await fs.mkdir(conflictsDir, { recursive: true })
-                await fs.writeFile(path.join(conflictsDir, `${stamp}_local.yaml`), serializeSyncBody(this.localBody()), 'utf8')
+                await fs.writeFile(path.join(conflictsDir, `${stamp}_local.yaml`), serializeSyncBody(local), 'utf8')
                 await fs.writeFile(path.join(conflictsDir, `${stamp}_remote.yaml`), yamlText, 'utf8')
             }
+            const diff = describeAlignmentDiff(local, imported)
             const result = await this.platform.showMessageBox({
                 type: 'warning',
                 message: this.translate.instant(
-                    'The import file differs from this computer. Choose which version to keep.',
+                    'The import file differs from this computer. Nothing was overwritten.',
                 ),
+                detail: formatAlignmentDiff(diff, 'the import file'),
                 buttons: [
-                    this.translate.instant('Use this computer\'s version'),
-                    this.translate.instant('Use the other computer\'s version'),
+                    this.translate.instant('Keep this computer\'s version'),
+                    this.translate.instant('Use the import file'),
+                    this.translate.instant('Merge items that do not conflict'),
                     this.translate.instant('Decide later'),
                 ],
-                defaultId: 2,
-                cancelId: 2,
+                defaultId: 3,
+                cancelId: 3,
             })
             this.conflictPending = false
-            if (result.response === 2) {
+            if (result.response === 3 || result.response === 0) {
                 return
             }
-            if (result.response === 0) {
+            if (result.response === 2) {
+                const merged = mergeSyncBodies({
+                    ancestor: null,
+                    local,
+                    remote: imported,
+                    otherSideName: 'the import file',
+                })
+                if (merged.conflicts.length) {
+                    this.conflictPending = true
+                    this.status = 'conflict'
+                    const modal = this.ngbModal.open(SyncConflictModalComponent, { size: 'lg' })
+                    modal.componentInstance.conflicts = merged.conflicts
+                    const choices = await modal.result.catch(() => null)
+                    if (!choices) {
+                        return
+                    }
+                    const resolved = applyConflictChoices(merged, local, imported, null, null, choices)
+                    this.conflictPending = false
+                    await this.config.applySyncPayload(resolved.body, applySyncBodyToLocal)
+                } else {
+                    await this.config.applySyncPayload(merged.body, applySyncBodyToLocal)
+                }
+                if (this.config.store.cloudDriveSync.enabled) {
+                    await this.runCycle(true)
+                }
                 return
             }
         }

@@ -508,6 +508,45 @@ msgstr "找不到同步文件夹"
 msgid "Conflict — choose a side"
 msgstr "发生冲突 — 请选择一侧"
 
+msgid "Conflict — choose the listed items"
+msgstr "发生冲突 — 请选择清单里的条目"
+
+msgid "Unlock the vault to finish syncing passwords"
+msgstr "请先解锁保险库，才能同步密码"
+
+msgid "Some items need your choice"
+msgstr "有几条需要你来选"
+
+msgid "Tabby already kept every item that only one side changed. Choose only the items below. Copies of both versions are in the sync folder under conflicts."
+msgstr "只有一边改过的条目，Tabby 已经留下。请只选择下面这些条目。双方的完整副本在同步文件夹的 conflicts 里。"
+
+msgid "The sync folder may already include changes from other computers. It is not necessarily one computer's own copy."
+msgstr "同步文件夹里的这一版，可能已经合进了其他电脑的改动，不一定是某一台电脑单独写成的。"
+
+msgid "Keep this computer's copy"
+msgstr "留这台电脑的"
+
+msgid "Keep the sync folder's copy"
+msgstr "留同步文件夹里的"
+
+msgid "Apply choices"
+msgstr "按选择应用"
+
+msgid "Use the sync folder's version"
+msgstr "用同步文件夹的版本"
+
+msgid "Merge items that do not conflict"
+msgstr "把不冲突的条目合在一起"
+
+msgid "The import file differs from this computer. Nothing was overwritten."
+msgstr "导入文件和这台电脑不同。还没有覆盖任何内容。"
+
+msgid "Keep this computer's version"
+msgstr "留这台电脑的版本"
+
+msgid "Use the import file"
+msgstr "用导入文件"
+
 msgid "Aligned with sync folder"
 msgstr "已与同步文件夹对齐"
 

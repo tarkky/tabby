@@ -1,0 +1,30 @@
+.modal-header
+    h5(translate) Some items need your choice
+
+.modal-body
+    p(translate) Tabby already kept every item that only one side changed. Choose only the items below. Copies of both versions are in the sync folder under conflicts.
+    p(translate) The sync folder may already include changes from other computers. It is not necessarily one computer's own copy.
+    .mb-3(*ngFor='let item of conflicts')
+        .fw-bold {{ item.label }}
+        .small.text-muted {{ item.localSummary }}
+        .small.text-muted {{ item.folderSummary }}
+        .small {{ item.note }}
+        .d-flex.flex-wrap.gap-2.mt-2
+            button.btn.btn-sm(
+                type='button',
+                [class.btn-primary]='choices[item.id] === "local"',
+                [class.btn-secondary]='choices[item.id] !== "local"',
+                (click)='choose(item.id, "local")',
+                translate
+            ) Keep this computer's copy
+            button.btn.btn-sm(
+                type='button',
+                [class.btn-primary]='choices[item.id] === "remote"',
+                [class.btn-secondary]='choices[item.id] !== "remote"',
+                (click)='choose(item.id, "remote")',
+                translate
+            ) Keep the sync folder's copy
+
+.modal-footer
+    button.btn.btn-secondary(type='button', (click)='decideLater()', translate) Decide later
+    button.btn.btn-primary(type='button', (click)='apply()', [disabled]='!allChosen()', translate) Apply choices

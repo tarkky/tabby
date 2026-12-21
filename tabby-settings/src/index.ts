@@ -21,6 +21,7 @@ import { ReleaseNotesComponent } from './components/releaseNotesTab.component'
 import { ConfigSyncSettingsTabComponent } from './components/configSyncSettingsTab.component'
 import { CloudDriveSyncSettingsTabComponent } from './components/cloudDriveSyncSettingsTab.component'
 import { ShowSecretModalComponent } from './components/showSecretModal.component'
+import { SyncConflictModalComponent } from './components/syncConflictModal.component'
 
 import { ConfigSyncService } from './services/configSync.service'
 import { DriveSyncService } from './services/driveSync.service'
@@ -67,6 +68,7 @@ import { HotkeySettingsTabProvider, WindowSettingsTabProvider, VaultSettingsTabP
         CloudDriveSyncSettingsTabComponent,
         ReleaseNotesComponent,
         ShowSecretModalComponent,
+        SyncConflictModalComponent,
     ],
 })
 export default class SettingsModule {
