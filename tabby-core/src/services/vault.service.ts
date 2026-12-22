@@ -284,6 +284,15 @@ export class VaultService {
         _rememberedPassphrase = null
     }
 
+    /** Decrypt without prompting, forgetting the remembered password, or showing an error. */
+    async tryDecrypt (storage: StoredVault, passphrase: string): Promise<Vault|null> {
+        try {
+            return await wrapPromise(this.zone, decryptStoredVault(storage, passphrase))
+        } catch {
+            return null
+        }
+    }
+
     async decrypt (storage: StoredVault, passphrase?: string): Promise<Vault> {
         if (!passphrase) {
             passphrase = await this.getPassphrase()
@@ -328,13 +337,11 @@ export class VaultService {
     }
 
     async encrypt (vault: Vault, passphrase?: string): Promise<StoredVault|null> {
-        if (!passphrase) {
-            passphrase = await this.getPassphrase()
-        }
-        if (_rememberedPassphrase) {
-            _rememberedPassphrase = passphrase
-        }
-        return wrapPromise(this.zone, encryptVaultV2(vault, passphrase))
+        const resolved = passphrase ?? await this.getPassphrase()
+        // Keep the passphrase that actually encrypted this vault until the process exits.
+        // A password change must replace a previously remembered passphrase.
+        _rememberedPassphrase = resolved
+        return wrapPromise(this.zone, encryptVaultV2(vault, resolved))
     }
 
     async save (vault: Vault, passphrase?: string): Promise<void> {
@@ -371,10 +378,8 @@ export class VaultService {
             if (!result?.passphrase) {
                 throw new Error('Vault unlock cancelled')
             }
-            const { passphrase, rememberFor } = result
-            setTimeout(() => {
-                _rememberedPassphrase = null
-            }, Math.max(1000, rememberFor * 60000))
+            const { passphrase } = result
+            // Remember only for this process. Quitting Tabby asks again on the next launch.
             _rememberedPassphrase = passphrase
         }
 

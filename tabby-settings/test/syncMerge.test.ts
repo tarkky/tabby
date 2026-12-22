@@ -8,13 +8,17 @@ import {
     emptyFolderDecision,
     firstAlignNeedsAsk,
     folderChangedSince,
+    formatAlignmentDiff,
     isConflictCopyName,
     mayWriteWhileConflictPending,
     mergeAllowedForPack,
     mergeNeedsUnlock,
     mergeSyncBodies,
+    secretListsEqual,
     syncBodyLooksComplete,
+    syncPackContainsSecretText,
     tornRewriteClaimAllowed,
+    vaultCiphertextForMergedSecrets,
 } from '../src/cloudDriveSync/syncMerge'
 import { buildSyncBody, contentHash, mayRepublishTornPack, packHashesMatch, serializeSyncBody } from '../src/cloudDriveSync/syncState'
 
@@ -490,6 +494,62 @@ test('login host change on one side and password change on the other is one conf
     })
     assert.equal(resolved.body.profiles.find((p: any) => p.id === '10').options.host, '10.0.0.10')
     assert.ok(resolved.secrets?.some(secret => secret.value === 'changed'))
+})
+
+test('two merges with unchanged secrets do not change the pack hash', () => {
+    const secrets = [password('10.0.0.10', 'unchanged')]
+    const vault = { version: 2, contents: 'same-ciphertext' }
+    const aligned = mergeSyncBodies({
+        ancestor: { ...ancestor, vault },
+        local: { ...ancestor, vault },
+        remote: { ...ancestor, vault },
+        localSecrets: secrets,
+        remoteSecrets: secrets,
+        ancestorSecrets: secrets,
+    })
+    const folder = { ...aligned.body, vault }
+    const folderHash = contentHash(serializeSyncBody(folder))
+    let published = folder
+    for (let i = 0; i < 2; i++) {
+        const merged = mergeSyncBodies({
+            ancestor: folder,
+            local: published,
+            remote: folder,
+            localSecrets: secrets,
+            remoteSecrets: secrets,
+            ancestorSecrets: secrets,
+        })
+        assert.equal(secretListsEqual(merged.secrets, secrets), true)
+        const kept = vaultCiphertextForMergedSecrets(merged.secrets, secrets, folder.vault, secrets, published.vault)
+        assert.equal(kept, folder.vault)
+        published = { ...merged.body, vault: kept }
+        assert.equal(contentHash(serializeSyncBody(published)), folderHash)
+    }
+})
+
+test('sync pack does not contain the master password', () => {
+    const masterPassword = 'correct-horse-battery'
+    const folder = {
+        ...ancestor,
+        vault: { version: 2, contents: 'ciphertext-only', nonce: 'abc' },
+    }
+    assert.equal(syncPackContainsSecretText(folder, masterPassword), false)
+    assert.equal(serializeSyncBody(folder).includes(masterPassword), false)
+})
+
+test('alignment diff labels can follow the UI language', () => {
+    const text = formatAlignmentDiff(
+        { onlyLocal: [], onlyOther: [], bothDifferent: [] },
+        'the sync folder',
+        {
+            onlyLocal: '只在这台电脑上',
+            onlyOther: '只在同步文件夹里',
+            bothDifferent: '两边都有，但不一样',
+            none: '（没有）',
+        },
+    )
+    assert.equal(text.includes('Only on this computer'), false)
+    assert.match(text, /只在这台电脑上/)
 })
 
 test('font conflict does not drop an unrelated new connection', () => {

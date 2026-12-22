@@ -102,7 +102,8 @@ export class VaultSettingsTabComponent extends BaseComponent {
         const modal = this.ngbModal.open(SetVaultPassphraseModalComponent)
         const newPassphrase = await modal.result.catch(() => null)
         if (newPassphrase) {
-            this.vault.save(this.vaultContents, newPassphrase)
+            await this.vault.save(this.vaultContents, newPassphrase)
+            this.vaultContents = await this.vault.load(newPassphrase)
         }
     }
 

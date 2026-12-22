@@ -2903,3 +2903,81 @@ msgstr "無法開啟資料夾：{error}"
 
 msgid "Could not create sync folder: {error}"
 msgstr "無法建立同步資料夾：{error}"
+
+msgid "Conflict — choose the listed items"
+msgstr "發生衝突 — 請選擇清單裡的項目"
+
+msgid "Unlock the vault to finish syncing passwords"
+msgstr "請先解鎖保險庫，才能同步密碼"
+
+msgid "Some items need your choice"
+msgstr "有幾項需要你來選"
+
+msgid "Tabby already kept every item that only one side changed. Choose only the items below. Copies of both versions are in the sync folder under conflicts."
+msgstr "只有一邊改過的項目，Tabby 已經留下。請只選擇下面這些項目。雙方的完整副本在同步資料夾的 conflicts 裡。"
+
+msgid "The sync folder may already include changes from other computers. It is not necessarily one computer's own copy."
+msgstr "同步資料夾裡的這一版，可能已經合進了其他電腦的改動，不一定是某一台電腦單獨寫成的。"
+
+msgid "Keep this computer's copy"
+msgstr "留這台電腦的"
+
+msgid "Keep the sync folder's copy"
+msgstr "留同步資料夾裡的"
+
+msgid "Apply choices"
+msgstr "按選擇套用"
+
+msgid "Use the sync folder's version"
+msgstr "用同步資料夾的版本"
+
+msgid "Merge items that do not conflict"
+msgstr "把不衝突的項目合在一起"
+
+msgid "The import file differs from this computer. Nothing was overwritten."
+msgstr "匯入檔案和這台電腦不同。還沒有覆蓋任何內容。"
+
+msgid "Keep this computer's version"
+msgstr "留這台電腦的版本"
+
+msgid "Use the import file"
+msgstr "用匯入檔案"
+
+msgid "Decide later"
+msgstr "以後再決定"
+
+msgid "Use this computer's version"
+msgstr "用這台電腦的版本"
+
+msgid "Wait"
+msgstr "等待"
+
+msgid "Write this computer as the first copy"
+msgstr "把這台電腦寫成第一份"
+
+msgid "This computer has not been aligned with this folder yet.\nTabby will not merge or overwrite until you choose."
+msgstr "這台電腦還沒有和這個資料夾對齊。\n在你選擇之前，Tabby 不會合併，也不會覆蓋。"
+
+msgid "The sync folder looks empty. This computer already synced with it before, so Tabby will wait.\nWrite this computer as the first copy only if this is a new empty folder."
+msgstr "同步資料夾看起來是空的。這台電腦以前和它對齊過，所以 Tabby 會等待。\n只有這是一個新的空資料夾時，才把這台電腦寫成第一份。"
+
+msgid "A cloud conflict copy needs your attention.\nThe official files were not renamed or replaced. Copies were saved under conflicts."
+msgstr "有一份雲端衝突副本需要你處理。\n正式檔案沒有被改名，也沒有被取代。副本已儲存在 conflicts 裡。"
+
+msgid "The vault could not be merged. This computer kept its current vault.\nCopies were saved under conflicts. The vault was not cleared."
+msgstr "保險庫沒能合併。這台電腦保留了現在的保險庫。\n副本已儲存在 conflicts 裡。保險庫沒有被清空。"
+
+msgid "Only on this computer"
+msgstr "只在這台電腦上"
+
+msgid "Only in the sync folder"
+msgstr "只在同步資料夾裡"
+
+msgid "Only in the import file"
+msgstr "只在匯入檔案裡"
+
+msgid "On both, but different"
+msgstr "兩邊都有，但不一樣"
+
+msgid "(none)"
+msgstr "（沒有）"

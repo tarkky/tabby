@@ -847,13 +847,58 @@ export function describeAlignmentDiff (local: Record<string, any>, other: Record
     return { onlyLocal, onlyOther, bothDifferent }
 }
 
-export function formatAlignmentDiff (diff: AlignmentDiff, otherSideName: string): string {
+export function formatAlignmentDiff (diff: AlignmentDiff, otherSideName: string, labels?: {
+    onlyLocal: string
+    onlyOther: string
+    bothDifferent: string
+    none: string
+}): string {
+    const onlyLocal = labels?.onlyLocal ?? 'Only on this computer'
+    const onlyOther = labels?.onlyOther ?? `Only in ${otherSideName}`
+    const bothDifferent = labels?.bothDifferent ?? 'On both, but different'
+    const none = labels?.none ?? '(none)'
     const lines = [
-        `Only on this computer: ${diff.onlyLocal.join(', ') || '(none)'}`,
-        `Only in ${otherSideName}: ${diff.onlyOther.join(', ') || '(none)'}`,
-        `On both, but different: ${diff.bothDifferent.join(', ') || '(none)'}`,
+        `${onlyLocal}: ${diff.onlyLocal.join(', ') || none}`,
+        `${onlyOther}: ${diff.onlyOther.join(', ') || none}`,
+        `${bothDifferent}: ${diff.bothDifferent.join(', ') || none}`,
     ]
     return lines.join('\n')
+}
+
+export function secretListsEqual (a: VaultSecretLike[]|null|undefined, b: VaultSecretLike[]|null|undefined): boolean {
+    const left = [...a ?? []].map(secret => `${secretId(secret)}=${secret.value ?? ''}`).sort()
+    const right = [...b ?? []].map(secret => `${secretId(secret)}=${secret.value ?? ''}`).sort()
+    return itemsEqual(left, right)
+}
+
+/**
+ * Re-encrypting unchanged secrets creates a new vault blob and a new pack hash.
+ * Keep the folder ciphertext when the merged secrets are already the folder secrets.
+ */
+export function vaultCiphertextForMergedSecrets (
+    mergedSecrets: VaultSecretLike[]|null,
+    folderSecrets: VaultSecretLike[]|null,
+    folderVault: unknown,
+    localSecrets: VaultSecretLike[]|null,
+    localVault: unknown,
+): unknown|'reencrypt' {
+    if (!mergedSecrets) {
+        return folderVault ?? localVault ?? 'reencrypt'
+    }
+    if (folderVault && secretListsEqual(mergedSecrets, folderSecrets)) {
+        return folderVault
+    }
+    if (localVault && secretListsEqual(mergedSecrets, localSecrets)) {
+        return localVault
+    }
+    return 'reencrypt'
+}
+
+export function syncPackContainsSecretText (body: Record<string, any>, secretText: string): boolean {
+    if (!secretText) {
+        return false
+    }
+    return JSON.stringify(body).includes(secretText)
 }
 
 export function firstAlignNeedsAsk (hasAncestor: boolean, localEqualsOther: boolean): boolean {

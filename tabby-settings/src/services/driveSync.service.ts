@@ -27,12 +27,15 @@ import {
     folderChangedSince,
     formatAlignmentDiff,
     isConflictCopyName,
+    itemsEqual,
     mayWriteWhileConflictPending,
     mergeAllowedForPack,
     mergeNeedsUnlock,
     mergeSyncBodies,
+    secretListsEqual,
     syncBodyLooksComplete,
     tornRewriteClaimAllowed,
+    vaultCiphertextForMergedSecrets,
 } from '../cloudDriveSync/syncMerge'
 import { SyncConflictModalComponent } from '../components/syncConflictModal.component'
 
@@ -619,13 +622,9 @@ export class DriveSyncService {
         if (mergeNeedsUnlock(this.vaultNeedsUnlockFromRemote(), local, pack.body)) {
             this.status = 'needs_unlock'
             this.lastError = 'Unlock the vault before passwords can be merged. The vault on this computer was not replaced.'
-            if (this.checkNowRecover) {
-                try {
-                    await this.vault.decrypt(this.vault.store!)
-                } catch {
-                    return
-                }
-            } else {
+            try {
+                await this.vault.decrypt(this.vault.store!)
+            } catch {
                 return
             }
         }
@@ -656,10 +655,10 @@ export class DriveSyncService {
             return
         }
 
-        await this.finishMerge(merged.body, merged.secrets, pack.manifest)
+        await this.finishMerge(merged.body, merged.secrets, pack.manifest, pack.body, secrets)
     }
 
-    private async readSecretsForMerge (local: Record<string, any>, remote: Record<string, any>): Promise<{ local: VaultSecretLike[], remote: VaultSecretLike[], ancestor: VaultSecretLike[] }|'ask'|null> {
+    private async readSecretsForMerge (local: Record<string, any>, remote: Record<string, any>): Promise<{ local: VaultSecretLike[], remote: VaultSecretLike[]|null, ancestor: VaultSecretLike[] }|'ask'|null> {
         if (!this.vault.isEnabled() || !local.vault || !remote.vault) {
             return null
         }
@@ -669,25 +668,64 @@ export class DriveSyncService {
             }
             return null
         }
+        const first = await this.vault.getPassphrase()
+        const opened = await this.decryptSecretsWithPassphrase(local, remote, first)
+        if (opened.local && opened.remote) {
+            return { local: opened.local, remote: opened.remote, ancestor: opened.ancestor }
+        }
+        // The remembered password may be the old one after the other computer changed it.
+        // Ask again. Do not clear the vault.
+        this.vault.forgetPassphrase()
+        let second = ''
         try {
-            const passphrase = await this.vault.getPassphrase()
-            const localVault = await this.vault.decrypt(local.vault, passphrase)
-            const remoteVault = await this.vault.decrypt(remote.vault, passphrase)
-            const ancestorVault = this.ancestorBody?.vault
-                ? await this.vault.decrypt(this.ancestorBody.vault, passphrase)
-                : { secrets: [] }
-            return {
-                local: localVault.secrets,
-                remote: remoteVault.secrets,
-                ancestor: ancestorVault.secrets,
-            }
+            second = await this.vault.getPassphrase()
         } catch {
             return 'ask'
         }
+        const retried = await this.decryptSecretsWithPassphrase(local, remote, second)
+        const localSecrets = retried.local ?? opened.local
+        const remoteSecrets = retried.remote ?? opened.remote
+        if (localSecrets && remoteSecrets) {
+            return {
+                local: localSecrets,
+                remote: remoteSecrets,
+                ancestor: retried.ancestor.length ? retried.ancestor : opened.ancestor,
+            }
+        }
+        if (localSecrets && retried.local && !remoteSecrets) {
+            // This computer already uses the current password. The folder vault is still the old ciphertext.
+            return { local: localSecrets, remote: null, ancestor: opened.ancestor }
+        }
+        return 'ask'
     }
 
-    private async finishMerge (body: Record<string, any>, secrets: VaultSecretLike[]|null, manifest: SyncManifest): Promise<void> {
-        const nextBody = await this.withMergedVault(body, secrets)
+    private async decryptSecretsWithPassphrase (
+        local: Record<string, any>,
+        remote: Record<string, any>,
+        passphrase: string,
+    ): Promise<{ local: VaultSecretLike[]|null, remote: VaultSecretLike[]|null, ancestor: VaultSecretLike[] }> {
+        const localVault = await this.vault.tryDecrypt(local.vault, passphrase)
+        const remoteVault = await this.vault.tryDecrypt(remote.vault, passphrase)
+        let ancestor: VaultSecretLike[] = []
+        if (this.ancestorBody?.vault) {
+            const ancestorVault = await this.vault.tryDecrypt(this.ancestorBody.vault, passphrase)
+            ancestor = ancestorVault?.secrets ?? []
+        }
+        return {
+            local: localVault?.secrets ?? null,
+            remote: remoteVault?.secrets ?? null,
+            ancestor,
+        }
+    }
+
+    private async finishMerge (
+        body: Record<string, any>,
+        secrets: VaultSecretLike[]|null,
+        manifest: SyncManifest,
+        folderBody: Record<string, any>,
+        sourceSecrets: { local: VaultSecretLike[], remote: VaultSecretLike[]|null, ancestor: VaultSecretLike[] }|null,
+    ): Promise<void> {
+        const nextBody = await this.withMergedVault(body, secrets, folderBody, sourceSecrets)
         const latest = await this.readCurrentPack()
         if (latest && folderChangedSince(manifest.revision, manifest.contentHash, latest.manifest.revision, latest.manifest.contentHash)) {
             await this.reconcileWithFolder(latest, false, [])
@@ -716,9 +754,24 @@ export class DriveSyncService {
         return false
     }
 
-    private async withMergedVault (body: Record<string, any>, secrets: VaultSecretLike[]|null): Promise<Record<string, any>> {
+    private async withMergedVault (
+        body: Record<string, any>,
+        secrets: VaultSecretLike[]|null,
+        folderBody: Record<string, any>,
+        sourceSecrets: { local: VaultSecretLike[], remote: VaultSecretLike[]|null, ancestor: VaultSecretLike[] }|null,
+    ): Promise<Record<string, any>> {
         if (!secrets || !this.vault.isEnabled() || !this.vault.store) {
             return body
+        }
+        const kept = vaultCiphertextForMergedSecrets(
+            secrets,
+            sourceSecrets?.remote ?? null,
+            sourceSecrets?.remote ? folderBody.vault : null,
+            sourceSecrets?.local ?? null,
+            body.vault,
+        )
+        if (kept !== 'reencrypt' && await this.vaultBlobMatchesMerge(kept, body, secrets)) {
+            return { ...body, vault: kept }
         }
         const current = await this.vault.load()
         if (!current) {
@@ -726,6 +779,33 @@ export class DriveSyncService {
         }
         const stored = await this.vault.encrypt({ config: current.config, secrets: secrets as any })
         return { ...body, vault: stored }
+    }
+
+    private async vaultBlobMatchesMerge (blob: unknown, body: Record<string, any>, secrets: VaultSecretLike[]): Promise<boolean> {
+        if (!blob || !this.vault.isOpen()) {
+            return false
+        }
+        const passphrase = await this.vault.getPassphrase()
+        const opened = await this.vault.tryDecrypt(blob as any, passphrase)
+        if (!opened || !secretListsEqual(opened.secrets, secrets)) {
+            return false
+        }
+        if (!body.encrypted) {
+            return true
+        }
+        const strip = (value: Record<string, any>): Record<string, any> => {
+            const next = { ...value }
+            delete next.vault
+            delete next.encrypted
+            delete next.configSync
+            delete next.appearance
+            delete next.hotkeys
+            delete next.language
+            delete next.accessibility
+            delete next.cloudDriveSync
+            return next
+        }
+        return itemsEqual(strip(opened.config ?? {}), strip(body))
     }
 
     private async commitBody (body: Record<string, any>, previous: SyncManifest|null): Promise<void> {
@@ -976,7 +1056,7 @@ export class DriveSyncService {
                     'This computer has not been aligned with this folder yet.\n' +
                     'Tabby will not merge or overwrite until you choose.',
                 ),
-                detail: formatAlignmentDiff(diff, 'the sync folder'),
+                detail: this.formatTranslatedAlignmentDiff(diff, 'folder'),
                 buttons: [
                     this.translate.instant('Use this computer\'s version'),
                     this.translate.instant('Use the sync folder\'s version'),
@@ -1017,7 +1097,7 @@ export class DriveSyncService {
                 await this.enterMergeConflict(pack, local, merged, secrets)
                 return
             }
-            await this.finishMerge(merged.body, merged.secrets, pack.manifest)
+            await this.finishMerge(merged.body, merged.secrets, pack.manifest, pack.body, secrets)
         } finally {
             this.conflictDialogOpen = false
         }
@@ -1048,7 +1128,7 @@ export class DriveSyncService {
         pack: PackSnapshot,
         local: Record<string, any>,
         merged: ReturnType<typeof mergeSyncBodies>,
-        secrets: { local: VaultSecretLike[], remote: VaultSecretLike[], ancestor: VaultSecretLike[] }|null,
+        secrets: { local: VaultSecretLike[], remote: VaultSecretLike[]|null, ancestor: VaultSecretLike[] }|null,
     ): Promise<void> {
         await this.saveConflictCopies(pack.manifest, pack.stateYaml, null, false)
         this.conflictPending = true
@@ -1073,7 +1153,7 @@ export class DriveSyncService {
                 return
             }
             this.conflictPending = false
-            await this.finishMerge(resolved.body, resolved.secrets, pack.manifest)
+            await this.finishMerge(resolved.body, resolved.secrets, pack.manifest, pack.body, secrets)
         } finally {
             this.conflictDialogOpen = false
         }
@@ -1097,6 +1177,15 @@ export class DriveSyncService {
     }
 
     private async applyRemote (remoteBody: Record<string, any>, manifest: Partial<SyncManifest>): Promise<void> {
+        if (remoteBody.vault && this.vault.isEnabled()) {
+            const opened = await this.unlockRemoteVault(remoteBody.vault)
+            if (!opened) {
+                this.conflictPending = true
+                this.status = 'needs_unlock'
+                this.lastError = 'Unlock the vault before passwords can be merged. The vault on this computer was not replaced.'
+                return
+            }
+        }
         await this.config.applySyncPayload(remoteBody, applySyncBodyToLocal)
         this.deviceState.baseRevision = manifest.revision ?? null
         this.deviceState.baseHash = manifest.contentHash ?? contentHash(serializeSyncBody(remoteBody))
@@ -1199,7 +1288,7 @@ export class DriveSyncService {
                 message: this.translate.instant(
                     'The import file differs from this computer. Nothing was overwritten.',
                 ),
-                detail: formatAlignmentDiff(diff, 'the import file'),
+                detail: this.formatTranslatedAlignmentDiff(diff, 'import'),
                 buttons: [
                     this.translate.instant('Keep this computer\'s version'),
                     this.translate.instant('Use the import file'),
@@ -1245,6 +1334,31 @@ export class DriveSyncService {
         if (this.config.store.cloudDriveSync.enabled) {
             await this.runCycle(true)
         }
+    }
+
+    private async unlockRemoteVault (vaultBlob: unknown): Promise<boolean> {
+        try {
+            const first = await this.vault.getPassphrase()
+            if (await this.vault.tryDecrypt(vaultBlob as any, first)) {
+                return true
+            }
+            this.vault.forgetPassphrase()
+            const second = await this.vault.getPassphrase()
+            return await this.vault.tryDecrypt(vaultBlob as any, second) !== null
+        } catch {
+            return false
+        }
+    }
+
+    private formatTranslatedAlignmentDiff (diff: ReturnType<typeof describeAlignmentDiff>, other: 'folder'|'import'): string {
+        return formatAlignmentDiff(diff, other === 'folder' ? 'the sync folder' : 'the import file', {
+            onlyLocal: this.translate.instant('Only on this computer'),
+            onlyOther: other === 'folder'
+                ? this.translate.instant('Only in the sync folder')
+                : this.translate.instant('Only in the import file'),
+            bothDifferent: this.translate.instant('On both, but different'),
+            none: this.translate.instant('(none)'),
+        })
     }
 
     vaultIsConfigured (): boolean {

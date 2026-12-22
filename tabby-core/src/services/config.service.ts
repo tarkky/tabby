@@ -588,10 +588,23 @@ export class ConfigService {
         if (!vault) {
             throw new Error('Vault not configured')
         }
-        vault.config = { ...store }
-        delete vault.config.vault
-        delete vault.config.encrypted
-        delete vault.config.configSync
+        const nextConfig = { ...store }
+        delete nextConfig.vault
+        delete nextConfig.encrypted
+        delete nextConfig.configSync
+        const previousConfig = { ...vault.config }
+        delete previousConfig.vault
+        delete previousConfig.encrypted
+        delete previousConfig.configSync
+        // Re-encrypting unchanged vault contents makes a new blob and a new sync hash.
+        if (this.vault.store && deepEqual(previousConfig, nextConfig)) {
+            return {
+                vault: this.vault.store,
+                encrypted: true,
+                configSync: store.configSync,
+            }
+        }
+        vault.config = nextConfig
         return {
             vault: await this.vault.encrypt(vault),
             encrypted: true,

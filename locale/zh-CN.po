@@ -2949,3 +2949,42 @@ msgstr "无法打开文件夹：{error}"
 
 msgid "Could not create sync folder: {error}"
 msgstr "无法创建同步文件夹：{error}"
+
+msgid "Decide later"
+msgstr "以后再决定"
+
+msgid "Use this computer's version"
+msgstr "用这台电脑的版本"
+
+msgid "Wait"
+msgstr "等待"
+
+msgid "Write this computer as the first copy"
+msgstr "把这台电脑写成第一份"
+
+msgid "This computer has not been aligned with this folder yet.\nTabby will not merge or overwrite until you choose."
+msgstr "这台电脑还没有和这个文件夹对齐。\n在你选择之前，Tabby 不会合并，也不会覆盖。"
+
+msgid "The sync folder looks empty. This computer already synced with it before, so Tabby will wait.\nWrite this computer as the first copy only if this is a new empty folder."
+msgstr "同步文件夹看起来是空的。这台电脑以前和它对齐过，所以 Tabby 会等待。\n只有这是一个新的空文件夹时，才把这台电脑写成第一份。"
+
+msgid "A cloud conflict copy needs your attention.\nThe official files were not renamed or replaced. Copies were saved under conflicts."
+msgstr "有一份云盘冲突副本需要你处理。\n正式文件没有被改名，也没有被替换。副本已保存在 conflicts 里。"
+
+msgid "The vault could not be merged. This computer kept its current vault.\nCopies were saved under conflicts. The vault was not cleared."
+msgstr "保险库没能合并。这台电脑保留了现在的保险库。\n副本已保存在 conflicts 里。保险库没有被清空。"
+
+msgid "Only on this computer"
+msgstr "只在这台电脑上"
+
+msgid "Only in the sync folder"
+msgstr "只在同步文件夹里"
+
+msgid "Only in the import file"
+msgstr "只在导入文件里"
+
+msgid "On both, but different"
+msgstr "两边都有，但不一样"
+
+msgid "(none)"
+msgstr "（没有）"
