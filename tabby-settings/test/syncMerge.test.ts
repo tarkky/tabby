@@ -8,6 +8,7 @@ import {
     emptyFolderDecision,
     firstAlignNeedsAsk,
     folderChangedSince,
+    folderPackAlreadyHasBody,
     formatAlignmentDiff,
     isConflictCopyName,
     mayWriteWhileConflictPending,
@@ -15,6 +16,7 @@ import {
     mergeNeedsUnlock,
     mergeSyncBodies,
     secretListsEqual,
+    shouldPublishMergedBody,
     syncBodyLooksComplete,
     syncPackContainsSecretText,
     tornRewriteClaimAllowed,
@@ -525,6 +527,128 @@ test('two merges with unchanged secrets do not change the pack hash', () => {
         published = { ...merged.body, vault: kept }
         assert.equal(contentHash(serializeSyncBody(published)), folderHash)
     }
+})
+
+function packHash (syncBody: Record<string, any>): string {
+    return contentHash(serializeSyncBody(syncBody))
+}
+
+function alignedPackBody (vault: Record<string, unknown>, secrets: ReturnType<typeof password>[]): Record<string, any> {
+    const aligned = mergeSyncBodies({
+        ancestor: { ...ancestor, vault, encrypted: true },
+        local: { ...ancestor, vault, encrypted: true },
+        remote: { ...ancestor, vault, encrypted: true },
+        localSecrets: secrets,
+        remoteSecrets: secrets,
+        ancestorSecrets: secrets,
+    })
+    assert.equal(aligned.conflicts.length, 0)
+    return { ...aligned.body, vault, encrypted: true }
+}
+
+function mergedPublishBody (
+    ancestorBody: Record<string, any>,
+    local: Record<string, any>,
+    folder: Record<string, any>,
+    secrets: ReturnType<typeof password>[],
+): Record<string, any> {
+    const merged = mergeSyncBodies({
+        ancestor: ancestorBody,
+        local,
+        remote: folder,
+        localSecrets: secrets,
+        remoteSecrets: secrets,
+        ancestorSecrets: secrets,
+    })
+    assert.equal(merged.conflicts.length, 0)
+    const kept = vaultCiphertextForMergedSecrets(merged.secrets, secrets, folder.vault, secrets, local.vault)
+    assert.notEqual(kept, 'reencrypt')
+    return { ...merged.body, vault: kept }
+}
+
+test('same hash and a newer folder revision does not bump revision', () => {
+    const secrets = [password('10.0.0.10', 'unchanged')]
+    const folderVault = { version: 2, contents: 'folder-cipher', nonce: 'folder-nonce' }
+    const localVault = { version: 2, contents: 'folder-cipher-local-disk', nonce: 'disk-nonce' }
+    const folder = alignedPackBody(folderVault, secrets)
+    const local = { ...folder, vault: localVault }
+    const folderHash = packHash(folder)
+    const nextBody = mergedPublishBody(folder, local, folder, secrets)
+    assert.equal(packHash(nextBody), folderHash)
+    assert.equal(folderPackAlreadyHasBody(nextBody, folderHash), true)
+    assert.equal(shouldPublishMergedBody(nextBody, local, folder, folderHash), false)
+
+    let revision = 10
+    const baseRevision = 9
+    assert.notEqual(baseRevision, revision)
+    if (shouldPublishMergedBody(nextBody, local, folder, folderHash)) {
+        revision += 1
+    }
+    assert.equal(revision, 10)
+})
+
+test('local vault blob differing from the folder blob does not bump revision when secrets are unchanged', () => {
+    const secrets = [password('10.0.0.10', 'unchanged')]
+    const folderVault = { version: 2, contents: 'x'.repeat(18388), nonce: 'pack-nonce' }
+    const localVault = { version: 2, contents: 'y'.repeat(18412), nonce: 'disk-nonce' }
+    const folder = alignedPackBody(folderVault, secrets)
+    const localAfterApply = { ...folder, vault: localVault }
+    const nextBody = mergedPublishBody(folder, localAfterApply, folder, secrets)
+    const folderHash = packHash(folder)
+    assert.equal(nextBody.vault.contents.length, 18388)
+    assert.equal(localAfterApply.vault.contents.length, 18412)
+    assert.equal(nextBody.vault.contents, folderVault.contents)
+    assert.equal(shouldPublishMergedBody(nextBody, localAfterApply, folder, folderHash), false)
+})
+
+test('a real profile change still publishes', () => {
+    const secrets = [password('10.0.0.10', 'unchanged')]
+    const vault = { version: 2, contents: 'same-ciphertext' }
+    const folder = alignedPackBody(vault, secrets)
+    const local = {
+        ...folder,
+        profiles: [profile('10', 'Item 10', '10.0.0.99'), profile('11', 'Item 11', '10.0.0.11'), profile('12', 'Item 12', '10.0.0.12')],
+    }
+    const nextBody = mergedPublishBody(folder, local, folder, secrets)
+    const folderHash = packHash(folder)
+    assert.notEqual(packHash(nextBody), folderHash)
+    assert.equal(nextBody.profiles.find((p: any) => p.id === '10').options.host, '10.0.0.99')
+    assert.equal(shouldPublishMergedBody(nextBody, local, folder, folderHash), true)
+
+    let revision = 10
+    let published = folder
+    if (shouldPublishMergedBody(nextBody, local, folder, folderHash)) {
+        revision += 1
+        published = nextBody
+    }
+    assert.equal(revision, 11)
+    assert.equal(published.profiles.find((p: any) => p.id === '10').options.host, '10.0.0.99')
+})
+
+test('the other device seeing a real publish does not publish again', () => {
+    const secrets = [password('10.0.0.10', 'unchanged')]
+    const folderVault = { version: 2, contents: 'folder-cipher', nonce: 'folder-nonce' }
+    const otherLocalVault = { version: 2, contents: 'other-disk-cipher', nonce: 'other-nonce' }
+    const previous = alignedPackBody(folderVault, secrets)
+    const publisherLocal = {
+        ...previous,
+        profiles: [profile('10', 'Item 10', '10.0.0.99'), profile('11', 'Item 11', '10.0.0.11'), profile('12', 'Item 12', '10.0.0.12')],
+    }
+    const published = mergedPublishBody(previous, publisherLocal, previous, secrets)
+    const publishedHash = packHash(published)
+    assert.equal(shouldPublishMergedBody(published, publisherLocal, previous, packHash(previous)), true)
+
+    const otherLocal = { ...previous, vault: otherLocalVault }
+    const otherNext = mergedPublishBody(previous, otherLocal, published, secrets)
+    assert.equal(otherNext.profiles.find((p: any) => p.id === '10').options.host, '10.0.0.99')
+    assert.equal(packHash(otherNext), publishedHash)
+    assert.equal(shouldPublishMergedBody(otherNext, otherLocal, published, publishedHash), false)
+
+    let revision = 11
+    if (shouldPublishMergedBody(otherNext, otherLocal, published, publishedHash)) {
+        revision += 1
+    }
+    assert.equal(revision, 11)
 })
 
 test('sync pack does not contain the master password', () => {

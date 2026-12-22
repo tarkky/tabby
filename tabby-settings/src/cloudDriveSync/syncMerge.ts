@@ -1,5 +1,5 @@
 import deepClone from 'clone-deep'
-import { applySyncBodyToLocal } from './syncState'
+import { applySyncBodyToLocal, contentHash, serializeSyncBody, syncBodiesEqual } from './syncState'
 
 export type ConflictChoice = 'local'|'remote'|'later'
 
@@ -892,6 +892,34 @@ export function vaultCiphertextForMergedSecrets (
         return localVault
     }
     return 'reencrypt'
+}
+
+export function folderPackAlreadyHasBody (body: Record<string, any>, folderContentHash: string|null): boolean {
+    return !!folderContentHash && contentHash(serializeSyncBody(body)) === folderContentHash
+}
+
+/**
+ * A write that keeps the folder contentHash still increments revision.
+ * The other computer then leaves the aligned short-circuit and writes again.
+ * Skip the write when the body that would be published already matches the folder hash.
+ * Local bytes may still differ, for example when this computer keeps its own vault blob.
+ */
+export function shouldPublishMergedBody (
+    nextBody: Record<string, any>,
+    localAfterApply: Record<string, any>,
+    folderBody: Record<string, any>|null,
+    folderContentHash: string|null,
+): boolean {
+    if (folderPackAlreadyHasBody(nextBody, folderContentHash)) {
+        return false
+    }
+    if (!syncBodiesEqual(localAfterApply, nextBody)) {
+        return true
+    }
+    if (!folderBody) {
+        return true
+    }
+    return !syncBodiesEqual(nextBody, folderBody)
 }
 
 export function syncPackContainsSecretText (body: Record<string, any>, secretText: string): boolean {

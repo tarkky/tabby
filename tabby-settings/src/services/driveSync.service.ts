@@ -28,11 +28,13 @@ import {
     formatAlignmentDiff,
     isConflictCopyName,
     itemsEqual,
+    folderPackAlreadyHasBody,
     mayWriteWhileConflictPending,
     mergeAllowedForPack,
     mergeNeedsUnlock,
     mergeSyncBodies,
     secretListsEqual,
+    shouldPublishMergedBody,
     syncBodyLooksComplete,
     tornRewriteClaimAllowed,
     vaultCiphertextForMergedSecrets,
@@ -736,14 +738,20 @@ export class DriveSyncService {
             await this.config.applySyncPayload(nextBody, applySyncBodyToLocal)
         }
         const after = this.localBody()
-        if (!syncBodiesEqual(after, nextBody) || !latest || !syncBodiesEqual(nextBody, latest.body)) {
-            await this.commitBody(nextBody, latest?.manifest ?? manifest)
+        const latestHash = latest ? latest.manifest.contentHash : null
+        const latestBody = latest ? latest.body : null
+        if (shouldPublishMergedBody(nextBody, after, latestBody, latestHash) || !latest) {
+            await this.commitBody(nextBody, latest ? latest.manifest : manifest)
             return
         }
-        this.deviceState.baseRevision = latest.manifest.revision
-        this.deviceState.baseHash = latest.manifest.contentHash
+        await this.alignToCurrentPack(latest)
+    }
+
+    private async alignToCurrentPack (pack: PackSnapshot): Promise<void> {
+        this.deviceState.baseRevision = pack.manifest.revision
+        this.deviceState.baseHash = pack.manifest.contentHash
         await this.persistDeviceState()
-        await this.saveAncestor(latest.body)
+        await this.saveAncestor(pack.body)
         this.lastAlignedDisplay = new Date().toLocaleString()
         this.lastError = null
         this.status = 'aligned'
@@ -821,8 +829,12 @@ export class DriveSyncService {
                 this.scheduleRetry()
                 return
             }
-            const revision = (latest?.manifest.revision ?? previous?.revision ?? 0) + 1
-            await this.writeSyncPackage(revision, latest?.manifest ?? previous, body)
+            if (latest && folderPackAlreadyHasBody(body, latest.manifest.contentHash)) {
+                await this.alignToCurrentPack(latest)
+                return
+            }
+            const revision = (latest ? latest.manifest.revision : previous ? previous.revision : 0) + 1
+            await this.writeSyncPackage(revision, latest ? latest.manifest : previous, body)
             return
         }
         this.status = 'waiting_download'
